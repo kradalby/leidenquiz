@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1" name="viewport">
+<title>Leaderboard 2026 | Leiden Pub Quiz</title>
+<meta content="Season 2026 of the Leiden Pub Quiz: points, wins and the last five places of every team." name="description">
+<meta content="max-image-preview:large" name="robots">
+<link href="https://quiz.example/leaderboard" rel="canonical">
+<meta content="website" property="og:type">
+<meta content="Leiden Pub Quiz" property="og:site_name">
+<meta content="en_GB" property="og:locale">
+<meta content="Leaderboard 2026" property="og:title">
+<meta content="Season 2026 of the Leiden Pub Quiz: points, wins and the last five places of every team." property="og:description">
+<meta content="https://quiz.example/leaderboard" property="og:url">
+<meta content="summary" name="twitter:card">
+<meta content="#faf8f4" name="theme-color">
+<meta content="
+{
+  "includeIndicatorCSS": false,
+  "defaultSettleDelay": 0
+}
+" name="htmx-config">
+<link href="/static/favicon.svg?v=HASH" rel="icon" type="image/svg+xml">
+<link as="font" crossorigin="" href="/static/fonts/Fraunces.woff2?v=HASH" rel="preload" type="font/woff2">
+<link as="font" crossorigin="" href="/static/fonts/Fraunces-Italic.woff2?v=HASH" rel="preload" type="font/woff2">
+<link as="font" crossorigin="" href="/static/fonts/Inter.woff2?v=HASH" rel="preload" type="font/woff2">
+<link href="/static/site.css?v=HASH" rel="stylesheet">
+<script defer src="/static/htmx.min.js?v=HASH">
+</script>
+</head>
+<body class="min-h-screen antialiased">
+<a class="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-10 focus:rounded-lg focus:bg-ink focus:px-4 focus:py-2 focus:text-paper" href="#content">Skip to content</a>
+<header class="mx-auto flex max-w-[1080px] flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
+<a class="font-display flex items-center gap-2.5 text-2xl font-semibold text-ink no-underline hover:text-ink" href="/">
+<span aria-hidden="true" class="inline-flex size-[34px] items-center justify-center rounded-full border-2 border-ink text-xl italic text-red">?</span>Leiden Pub Quiz</a>
+<nav aria-label="Main" class="-mx-3 flex flex-wrap text-[15px]">
+<a class="p-3 text-ink no-underline hover:text-red" href="/#format">Format</a>
+<a aria-current="page" class="p-3 font-semibold text-red no-underline" href="/leaderboard">Leaderboard</a>
+<a class="p-3 text-ink no-underline hover:text-red" href="/music">Music rounds</a>
+<a class="p-3 text-ink no-underline hover:text-red" href="/#visit">Location</a>
+</nav>
+</header>
+<div id="content">
+<main class="mx-auto flex max-w-[1080px] flex-col px-4 sm:px-6 gap-9 pt-10 pb-[72px]" id="board">
+<div class="flex flex-wrap items-end justify-between gap-5">
+<div class="flex flex-col gap-2">
+<h1 class="font-display m-0 text-[clamp(40px,5.5vw,64px)] leading-[1.02] font-medium">Leaderboard <em class="text-red">2026</em>
+</h1>
+<p class="m-0 text-base text-muted">2 quizzes. Updated after each Tuesday.</p>
+<p class="m-0 max-w-[60ch] text-sm text-muted">Best effort.</p>
+</div>
+<div class="flex flex-wrap items-center gap-3">
+<div aria-label="Season" class="flex gap-1 rounded-full bg-mist p-1" role="group">
+<a aria-current="true" class="inline-flex min-h-10 items-center rounded-full px-4 text-[15px] font-semibold no-underline bg-ink text-paper hover:text-paper" href="/leaderboard" hx-get="/leaderboard" hx-push-url="true" hx-swap="outerHTML" hx-target="#board" id="season-2026">2026</a>
+<a class="inline-flex min-h-10 items-center rounded-full px-4 text-[15px] font-semibold no-underline text-ink hover:text-red" href="/leaderboard?season=2025" hx-get="/leaderboard?season=2025" hx-push-url="true" hx-swap="outerHTML" hx-target="#board" id="season-2025">2025</a>
+</div>
+<div aria-label="Rank by" class="flex gap-1 rounded-full bg-mist p-1" role="group">
+<a aria-current="true" class="inline-flex min-h-10 items-center rounded-full px-4 text-[15px] font-semibold no-underline bg-ink text-paper hover:text-paper" href="/leaderboard" hx-get="/leaderboard" hx-push-url="true" hx-swap="outerHTML" hx-target="#board" id="by-points">Points</a>
+<a class="inline-flex min-h-10 items-center rounded-full px-4 text-[15px] font-semibold no-underline text-ink hover:text-red" href="/leaderboard?by=wins" hx-get="/leaderboard?by=wins" hx-push-url="true" hx-swap="outerHTML" hx-target="#board" id="by-wins">Wins</a>
+</div>
+</div>
+</div>
+<div class="flex flex-col gap-3.5">
+<div class="grid items-end gap-4 md:grid-cols-3">
+<div class="flex min-w-0 flex-col gap-2 rounded-[20px] border-[1.5px] -rotate-[1.5deg] border-red bg-red px-5 py-9 text-white">
+<span class="inline-flex size-11 items-center justify-center self-start rounded-full font-display text-[22px] font-semibold bg-paper text-red">1</span>
+<span class="font-display text-[26px] leading-tight font-semibold break-words">Conquistadors</span>
+<span class="text-[15px] opacity-85">138 points · 1 win</span>
+</div>
+<div class="flex min-w-0 flex-col gap-2 rounded-[20px] border-[1.5px] rotate-1 border-blue bg-blue px-5 py-7 text-white">
+<span class="inline-flex size-11 items-center justify-center self-start rounded-full font-display text-[22px] font-semibold bg-paper text-blue">2</span>
+<span class="font-display text-[26px] leading-tight font-semibold break-words">Quizzly Bears</span>
+<span class="text-[15px] opacity-85">128 points · 1 win</span>
+</div>
+<div class="flex min-w-0 flex-col gap-2 rounded-[20px] border-[1.5px] -rotate-[0.5deg] border-ink bg-white px-5 py-7">
+<span class="inline-flex size-11 items-center justify-center self-start rounded-full font-display text-[22px] font-semibold bg-ink text-paper">3</span>
+<span class="font-display text-[26px] leading-tight font-semibold break-words">The Know-It-Ales</span>
+<span class="text-[15px] opacity-85">70 points · 0 wins</span>
+</div>
+</div>
+</div>
+<section class="overflow-hidden rounded-[20px] border-[1.5px] border-ink bg-white">
+<div class="overflow-x-auto">
+<table class="w-full min-w-[640px] border-collapse text-base tabular-nums">
+<caption class="sr-only">Season 2026 standings</caption>
+<thead>
+<tr class="bg-paper text-left text-[13px] text-muted">
+<th class="w-12 py-3.5 pr-2 pl-5 font-medium" scope="col">#</th>
+<th class="px-2 py-3.5 font-medium " scope="col">Team</th>
+<th class="px-2 py-3.5 font-medium text-right" scope="col">Points</th>
+<th class="px-2 py-3.5 font-medium text-right" scope="col">Wins</th>
+<th class="px-2 py-3.5 font-medium text-right" scope="col">Played</th>
+<th class="px-2 py-3.5 font-medium text-right" scope="col">Average</th>
+<th class="py-3.5 pr-5 pl-6 font-medium" scope="col">Last 5 places</th>
+</tr>
+</thead>
+<tbody>
+<tr class="border-t border-line-soft">
+<td class="py-3.5 pr-2 pl-5 text-muted">1</td>
+<td class="px-2 py-3.5 font-semibold">Conquistadors</td>
+<td class="px-2 py-3.5 text-right font-semibold text-red">138</td>
+<td class="px-2 py-3.5 text-right ">1</td>
+<td class="px-2 py-3.5 text-right text-muted">2</td>
+<td class="px-2 py-3.5 text-right text-muted">69.0</td>
+<td class="py-3.5 pr-5 pl-6">
+<span class="inline-flex gap-1">
+<span class="inline-flex size-[26px] items-center justify-center rounded-full text-xs font-semibold bg-mist" title="Place 3">3</span>
+<span class="inline-flex size-[26px] items-center justify-center rounded-full text-xs font-semibold bg-red text-white" title="Place 1">1</span>
+</span>
+</td>
+</tr>
+<tr class="border-t border-line-soft">
+<td class="py-3.5 pr-2 pl-5 text-muted">2</td>
+<td class="px-2 py-3.5 font-semibold">Quizzly Bears</td>
+<td class="px-2 py-3.5 text-right font-semibold text-red">128</td>
+<td class="px-2 py-3.5 text-right ">1</td>
+<td class="px-2 py-3.5 text-right text-muted">2</td>
+<td class="px-2 py-3.5 text-right text-muted">64.0</td>
+<td class="py-3.5 pr-5 pl-6">
+<span class="inline-flex gap-1">
+<span class="inline-flex size-[26px] items-center justify-center rounded-full text-xs font-semibold bg-blue text-white" title="Place 2">2</span>
+<span class="inline-flex size-[26px] items-center justify-center rounded-full text-xs font-semibold bg-blue text-white" title="Place 2">2</span>
+</span>
+</td>
+</tr>
+<tr class="border-t border-line-soft">
+<td class="py-3.5 pr-2 pl-5 text-muted">3</td>
+<td class="px-2 py-3.5 font-semibold">The Know-It-Ales<span class="ml-2 rounded-full bg-chip px-2 py-0.5 text-xs font-medium whitespace-nowrap text-muted">7+ players</span>
+</td>
+<td class="px-2 py-3.5 text-right font-semibold text-red">70</td>
+<td class="px-2 py-3.5 text-right ">0</td>
+<td class="px-2 py-3.5 text-right text-muted">1</td>
+<td class="px-2 py-3.5 text-right text-muted">70.0</td>
+<td class="py-3.5 pr-5 pl-6">
+<span class="inline-flex gap-1">
+<span class="inline-flex size-[26px] items-center justify-center rounded-full text-xs font-semibold bg-red text-white" title="Place 1">1</span>
+</span>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<p class="-mt-4 mb-0 max-w-[70ch] text-sm leading-relaxed text-muted">Points are the sum of a team's totals this season. A win is first place among teams of six or fewer. Teams with 7+ players get points but no wins.</p>
+<section class="flex flex-col gap-3">
+<h2 class="font-display m-0 text-[32px] font-medium sm:text-[40px]">Results by quiz</h2>
+<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+<a class="flex flex-col gap-1 rounded-[14px] border-[1.5px] border-line bg-white p-[18px] text-ink no-underline hover:border-ink hover:text-ink" href="/rounds/2026-11-24">
+<span class="text-sm text-muted">Tue 24 Nov</span>
+<span class="font-semibold">Conquistadors, 71.5</span>
+<span class="text-sm text-red">2 teams →</span>
+</a>
+<a class="flex flex-col gap-1 rounded-[14px] border-[1.5px] border-line bg-white p-[18px] text-ink no-underline hover:border-ink hover:text-ink" href="/rounds/2026-11-17">
+<span class="text-sm text-muted">Tue 17 Nov</span>
+<span class="font-semibold">Quizzly Bears, 68</span>
+<span class="text-sm text-red">3 teams →</span>
+</a>
+</div>
+</section>
+</main>
+</div>
+<footer class="border-t border-line">
+<div class="mx-auto flex max-w-[1080px] flex-wrap justify-between gap-3 px-4 py-6 text-sm text-muted sm:px-6">
+<span>Leiden Pub Quiz. Run by a dedicated group of quiz enthusiasts.</span>
+</div>
+</footer>
+</body>
+</html>
