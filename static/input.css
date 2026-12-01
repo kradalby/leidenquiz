@@ -1,0 +1,88 @@
+/* source(none): scan only the @source paths below, never the whole build tree. */
+@import "tailwindcss" source(none);
+
+/* Every package that writes class strings. Paths are relative to this file. */
+@source "../ui/*.go";
+
+/* v4 wraps hover in @media (hover: hover); a tap on a phone should still
+   show it. */
+@custom-variant hover (&:hover);
+
+@font-face {
+  font-family: Fraunces;
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url(/static/fonts/Fraunces.woff2) format("woff2");
+}
+@font-face {
+  font-family: Fraunces;
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url(/static/fonts/Fraunces-Italic.woff2) format("woff2");
+}
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url(/static/fonts/Inter.woff2) format("woff2");
+}
+@font-face {
+  font-family: Caveat;
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(/static/fonts/Caveat.woff2) format("woff2");
+}
+
+@theme {
+  /* Only the colours the site uses. */
+  --color-*: initial;
+  --color-white: #fff;
+  --color-ink: #1e2228;
+  --color-paper: #faf8f4;
+  --color-red: #a82a22;
+  --color-red-dark: #741b15;
+  --color-pink: #f4b9b2;
+  --color-blue: #2f5fa7;
+  --color-mist: #e5ebf5;
+  --color-body: #444a54;
+  --color-muted: #5e6470;
+  --color-line: #dddad2;
+  --color-line-soft: #ece9e2;
+  --color-chip: #f1efea;
+  --color-slate: #2c323b;
+  --color-dim: #b9bec7;
+
+  --font-*: initial;
+  --font-sans: Inter, system-ui, sans-serif;
+  --font-display: Fraunces, Georgia, serif;
+  --font-hand: Caveat, cursive;
+}
+
+@layer base {
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+  a {
+    color: var(--color-red);
+  }
+  a:hover {
+    color: var(--color-red-dark);
+  }
+  /* Fraunces' softer cut, as in the design. */
+  .font-display {
+    font-variation-settings: "SOFT" 100;
+  }
+  summary {
+    cursor: pointer;
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+}
