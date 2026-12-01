@@ -1,0 +1,15 @@
+result
+result-*
+.direnv/
+.envrc.local
+.claude/settings.local.json
+.claude/worktrees/
+
+/leidenquiz
+*.db
+*.db-*
+# tsnet state from a --data-dir . run: the node's keys
+/tailscale/
+
+# Built by static/build.sh (go generate ./static)
+/static/dist/

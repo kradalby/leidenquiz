@@ -1,0 +1,45 @@
+# Byte-exact files the text fixers must leave alone: the pinned htmx
+# release, sqlc's output and golden pages.
+exclude: |
+  (?x)^(
+    static/files/htmx\.min\.js|
+    db/dbsqlc/.*|
+    .*/testdata/.*
+  )$
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-json
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=1000]
+      - id: detect-private-key
+      - id: mixed-line-ending
+
+  - repo: local
+    hooks:
+      - id: treefmt
+        name: treefmt
+        entry: nix fmt --
+        language: system
+        pass_filenames: false
+
+      - id: golangci-lint
+        name: golangci-lint
+        entry: golangci-lint run --new-from-rev=HEAD~1 --fix
+        language: system
+        types: [go]
+        pass_filenames: false
+
+      - id: go-test
+        name: go test
+        entry: go test -race -short -timeout=5m ./...
+        language: system
+        types: [go]
+        pass_filenames: false
