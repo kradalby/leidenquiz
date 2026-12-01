@@ -1,0 +1,472 @@
+package admin
+
+import (
+	"context"
+	"database/sql"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kradalby/kra/tsauth"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kradalby/leidenquiz/db"
+	"github.com/kradalby/leidenquiz/db/dbsqlc"
+	"github.com/kradalby/leidenquiz/db/dbtest"
+	"github.com/kradalby/leidenquiz/server"
+	"github.com/kradalby/leidenquiz/static"
+	"github.com/kradalby/leidenquiz/ui"
+)
+
+// A Tuesday morning in Leiden: tonight is today's quiz.
+var now = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+type fixture struct {
+	db      *db.DB
+	h       http.Handler
+	changed int
+}
+
+func newAdmin(t *testing.T) *fixture {
+	t.Helper()
+
+	set, err := static.Load()
+	require.NoError(t, err)
+
+	f := &fixture{db: dbtest.Open(t)}
+	a := New(f.db, ui.Site{Assets: set, BaseURL: "https://quiz.example"}, func() { f.changed++ }, slog.New(slog.DiscardHandler), func() time.Time { return now })
+
+	gate, err := tsauth.Require(tsauth.Config{Cap: "kradalby.no/cap/leidenquiz", Dev: true, Log: slog.New(slog.DiscardHandler)}, a.Handler())
+	require.NoError(t, err)
+
+	f.h = Headers(gate)
+
+	return f
+}
+
+// raw sends a request as the dev listener on loopback receives it.
+func (f *fixture) raw(t *testing.T, method, target, contentType string, body io.Reader, headers ...string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	r := httptest.NewRequestWithContext(t.Context(), method, "http://127.0.0.1:56670"+target, body)
+	r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 56670}))
+	r.RemoteAddr = "127.0.0.1:40000"
+
+	if contentType != "" {
+		r.Header.Set("Content-Type", contentType)
+	}
+
+	for i := 0; i+1 < len(headers); i += 2 {
+		r.Header.Set(headers[i], headers[i+1])
+	}
+
+	w := httptest.NewRecorder()
+	f.h.ServeHTTP(w, r)
+
+	return w
+}
+
+func (f *fixture) get(t *testing.T, target string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	return f.raw(t, http.MethodGet, target, "", nil)
+}
+
+// post submits the named form, as the page's own form does.
+func (f *fixture) post(t *testing.T, target, form string, v url.Values, headers ...string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	if v == nil {
+		v = url.Values{}
+	}
+
+	v.Set("form", form)
+
+	return f.raw(t, http.MethodPost, target, "application/x-www-form-urlencoded", strings.NewReader(v.Encode()), headers...)
+}
+
+func (f *fixture) night(t *testing.T, date string) dbsqlc.Night {
+	t.Helper()
+
+	n, err := f.db.GetNight(t.Context(), date)
+	require.NoError(t, err)
+
+	return n
+}
+
+func TestPagesAndHeaders(t *testing.T) {
+	f := newAdmin(t)
+
+	for _, target := range []string{"/admin/", "/admin/settings", "/admin/nights/2026-12-01"} {
+		w := f.get(t, target)
+		require.Equal(t, http.StatusOK, w.Code, target)
+		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		require.Contains(t, w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'")
+	}
+
+	for _, target := range []string{"/admin/nights/tuesday", "/admin/nights/1999-12-31", "/admin/nights/2101-01-04"} {
+		require.Equal(t, http.StatusNotFound, f.get(t, target).Code, target)
+	}
+
+	require.Zero(t, f.changed, "GET never writes")
+
+	_, err := f.db.GetNight(t.Context(), "2026-12-01")
+	require.ErrorIs(t, err, sql.ErrNoRows, "opening a night does not create it")
+}
+
+func TestGateRefusesNonLoopbackInDev(t *testing.T) {
+	f := newAdmin(t)
+
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://quiz.example/admin/", nil)
+	w := httptest.NewRecorder()
+	f.h.ServeHTTP(w, r)
+	require.Equal(t, http.StatusForbidden, w.Code)
+	require.Equal(t, "no-store", w.Header().Get("Cache-Control"), "refusals carry the headers too")
+}
+
+func TestCrossOriginWriteRefused(t *testing.T) {
+	f := newAdmin(t)
+
+	w := f.post(t, "/admin/nights/2026-11-24/publish", "publish", url.Values{"released": {"0"}}, "Origin", "https://evil.example", "Sec-Fetch-Site", "cross-site")
+	require.Equal(t, http.StatusForbidden, w.Code)
+	require.Zero(t, f.changed)
+}
+
+// An unreadable or foreign body must never read as "clear every field".
+func TestMalformedPostsChangeNothing(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Music(t, f.db, "2026-11-24", "Rain", 10)
+
+	tests := map[string]struct {
+		contentType string
+		body        string
+		want        int
+	}{
+		"no content type": {"", "form=info", http.StatusUnsupportedMediaType},
+		"json":            {"application/json", `{"form":"info"}`, http.StatusUnsupportedMediaType},
+		"empty form":      {"application/x-www-form-urlencoded", "", http.StatusBadRequest},
+		"other form":      {"application/x-www-form-urlencoded", "form=schedule", http.StatusBadRequest},
+		"too large":       {"application/x-www-form-urlencoded", "form=info&quizmaster=" + strings.Repeat("x", maxForm), http.StatusBadRequest},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			w := f.raw(t, http.MethodPost, "/admin/nights/2026-11-24/info", tt.contentType, strings.NewReader(tt.body))
+			require.Equal(t, tt.want, w.Code)
+
+			tracks, err := f.db.ListTracks(t.Context(), "2026-11-24")
+			require.NoError(t, err)
+			require.Len(t, tracks, 10)
+		})
+	}
+
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, "/admin/nights/2026-11-24/publish", "publish", nil).Code, "publish needs an explicit action")
+	require.Zero(t, f.changed)
+}
+
+func validSettings() url.Values {
+	return url.Values{
+		"weekday": {"3"}, "start": {"19:30"}, "fee": {"€4,5"}, "arrive": {"Come early."},
+		"venue": {"De Waag"}, "address": {"Aalmarkt 21, Leiden"}, "room": {"downstairs"},
+		"map": {"https://maps.example/waag"}, "booking": {""},
+	}
+}
+
+func TestSaveSettings(t *testing.T) {
+	f := newAdmin(t)
+
+	w := f.post(t, "/admin/settings", "settings", validSettings())
+	require.Equal(t, http.StatusSeeOther, w.Code)
+	require.Equal(t, 1, f.changed)
+
+	st, err := f.db.GetSettings(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, int64(3), st.Weekday)
+	require.Equal(t, int64(450), st.FeeCents)
+	require.Equal(t, "De Waag", st.VenueName)
+	require.Empty(t, st.BookingUrl)
+}
+
+func TestSettingsRefusesBadInput(t *testing.T) {
+	tests := map[string]func(url.Values){
+		"script link":    func(v url.Values) { v.Set("booking", "javascript:alert(1)") },
+		"relative map":   func(v url.Values) { v.Set("map", "/maps") },
+		"no host":        func(v url.Values) { v.Set("map", "https://:443/x") },
+		"userinfo":       func(v url.Values) { v.Set("booking", "https://me:pw@book.example") },
+		"bidi in link":   func(v url.Values) { v.Set("booking", "https://book.example/"+string(rune(0x202e))) },
+		"control in arr": func(v url.Values) { v.Set("arrive", "Come\x07 early") },
+		"bad time":       func(v url.Values) { v.Set("start", "8pm") },
+		"bad price":      func(v url.Values) { v.Set("fee", "free") },
+		"no venue":       func(v url.Values) { v.Set("venue", " ") },
+		"day 7":          func(v url.Values) { v.Set("weekday", "7") },
+		"long note":      func(v url.Values) { v.Set("arrive", strings.Repeat("x", maxText+1)) },
+	}
+	for name, change := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := newAdmin(t)
+			v := validSettings()
+			change(v)
+
+			w := f.post(t, "/admin/settings", "settings", v)
+			require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+			require.Contains(t, w.Body.String(), `role="alert"`)
+			require.Contains(t, w.Body.String(), `value="downstairs"`, "typed values stay")
+			require.Zero(t, f.changed)
+
+			st, err := f.db.GetSettings(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, dbtest.Seed.VenueName, st.VenueName, "nothing saved")
+		})
+	}
+}
+
+func TestPublishRules(t *testing.T) {
+	f := newAdmin(t)
+	publish := url.Values{"released": {"1"}}
+	finished := url.Values{"released": {"1"}, "finished": {"1"}}
+
+	dbtest.Night(t, f.db, "2026-12-01", false, dbtest.Score{Team: "Quizzly Bears", Points: 60})
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, "/admin/nights/2026-12-08/publish", "publish", publish).Code, "future")
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, "/admin/nights/2026-12-01/publish", "publish", publish).Code, "tonight, not finished")
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, "/admin/nights/2026-11-24/publish", "publish", publish).Code, "nothing to publish")
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-12-01/publish", "publish", finished).Code)
+	n := f.night(t, "2026-12-01")
+	require.Equal(t, int64(1), n.Released)
+	require.Equal(t, "Grand Café De Burcht", n.PlayedVenue.String, "where it was played is recorded on publish")
+	require.Equal(t, "20:00", n.PlayedTime.String)
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-12-01/publish", "publish", url.Values{"released": {"0"}}).Code)
+	require.Zero(t, f.night(t, "2026-12-01").Released)
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-17/schedule", "schedule", url.Values{"cancelled": {"1"}}).Code)
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, "/admin/nights/2026-11-17/publish", "publish", publish).Code, "cancelled")
+}
+
+func TestPublishNeedsCompleteMusicAndANight(t *testing.T) {
+	f := newAdmin(t)
+
+	v := musicForm("Rain", "")
+	v.Set("artist4", "")
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/info", "info", v).Code)
+
+	w := f.post(t, "/admin/nights/2026-11-24/publish", "publish", url.Values{"released": {"1"}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code, "song 4 has no artist: the site would not show it")
+	require.Zero(t, f.night(t, "2026-11-24").Released)
+
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, "/admin/nights/2031-01-07/publish", "publish", url.Values{"released": {"0"}}).Code)
+	_, err := f.db.GetNight(t.Context(), "2031-01-07")
+	require.ErrorIs(t, err, sql.ErrNoRows, "unpublishing nothing creates nothing")
+}
+
+func TestNightPageIDsAreUnique(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 70}, dbtest.Score{Team: "B", Points: 70})
+
+	page := f.get(t, "/admin/nights/2026-11-24").Body.String()
+	seen := map[string]bool{}
+	for _, m := range regexp.MustCompile(` id="([^"]+)"`).FindAllStringSubmatch(page, -1) {
+		require.False(t, seen[m[1]], "duplicate id %q", m[1])
+		seen[m[1]] = true
+	}
+}
+
+func TestTieNeedsAWinner(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false,
+		dbtest.Score{Team: "A", Points: 70}, dbtest.Score{Team: "B", Points: 70}, dbtest.Score{Team: "C", Points: 60})
+
+	publish := url.Values{"released": {"1"}}
+	w := f.post(t, "/admin/nights/2026-11-24/publish", "publish", publish)
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "Pick the winner before you publish.")
+
+	c := strconv.FormatInt(dbtest.Team(t, f.db, "C"), 10)
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, "/admin/nights/2026-11-24/tiebreak", "tiebreak", url.Values{"team": {c}}).Code, "not one of the tied")
+
+	b := dbtest.Team(t, f.db, "B")
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/tiebreak", "tiebreak", url.Values{"team": {strconv.FormatInt(b, 10)}}).Code)
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/publish", "publish", publish).Code)
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/publish", "publish", url.Values{"released": {"0"}}).Code)
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/delete-results", "delete-results", url.Values{"confirm": {"1"}}).Code)
+	require.False(t, f.night(t, "2026-11-24").TiebreakTeamID.Valid, "deleting the scores clears the pick")
+}
+
+func TestCancelRules(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "Quizzly Bears", Points: 60})
+
+	w := f.post(t, "/admin/nights/2026-11-24/schedule", "schedule", url.Values{"cancelled": {"1"}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "Delete them before you cancel it.")
+	require.Zero(t, f.night(t, "2026-11-24").Cancelled)
+
+	// A published music-only night: cancelling it must not leave it public.
+	dbtest.Night(t, f.db, "2026-11-17", true)
+	dbtest.Music(t, f.db, "2026-11-17", "Rain", 10)
+
+	w = f.post(t, "/admin/nights/2026-11-17/schedule", "schedule", url.Values{"cancelled": {"1"}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "Unpublish it before you cancel it.")
+}
+
+func TestScheduleOverrideAndInherit(t *testing.T) {
+	f := newAdmin(t)
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-12-08/schedule", "schedule",
+		url.Values{"room": {"Tuinzaal"}, "start": {""}}).Code)
+
+	n := f.night(t, "2026-12-08")
+	require.Equal(t, "Tuinzaal", n.Room.String)
+	require.False(t, n.StartTime.Valid, "an empty field inherits the default")
+
+	w := f.post(t, "/admin/nights/2026-12-09/schedule", "schedule", url.Values{"room": {"Tuinzaal"}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code, "a future Wednesday would be saved and shown nowhere")
+	require.Contains(t, w.Body.String(), `value="Tuinzaal"`, "typed values stay")
+}
+
+func musicForm(theme, playlist string) url.Values {
+	v := url.Values{"quizmaster": {"Sam"}, "theme": {theme}, "playlist": {playlist}}
+	for i := 1; i <= 10; i++ {
+		n := strconv.Itoa(i)
+		v.Set("title"+n, "Song "+n)
+		v.Set("artist"+n, "Artist "+n)
+	}
+
+	return v
+}
+
+func TestSaveMusic(t *testing.T) {
+	f := newAdmin(t)
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/info", "info", musicForm("Rain", "https://open.example/list")).Code)
+
+	tracks, err := f.db.ListTracks(t.Context(), "2026-11-24")
+	require.NoError(t, err)
+	require.Len(t, tracks, 10)
+	require.Equal(t, "Song 10", tracks[9].Title)
+
+	bad := musicForm("Storms", "javascript:alert(1)")
+	bad.Set("title3", "Changed")
+	w := f.post(t, "/admin/nights/2026-11-24/info", "info", bad)
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), `value="Changed"`, "typed songs stay")
+	require.Contains(t, w.Body.String(), `value="Storms"`)
+
+	tracks, err = f.db.ListTracks(t.Context(), "2026-11-24")
+	require.NoError(t, err)
+	require.Equal(t, "Song 3", tracks[2].Title, "a refused save rolls back")
+}
+
+func TestPlayedAndDelete(t *testing.T) {
+	f := newAdmin(t)
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-03-03/played", "played",
+		url.Values{"venue": {"De Waag"}, "room": {"downstairs"}, "time": {"19:30"}}).Code)
+	require.Equal(t, "De Waag", f.night(t, "2026-03-03").PlayedVenue.String)
+
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, "/admin/nights/2026-03-03/delete", "delete", nil).Code, "needs the box ticked")
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-03-03/delete", "delete", url.Values{"confirm-night": {"1"}}).Code)
+
+	_, err := f.db.GetNight(t.Context(), "2026-03-03")
+	require.ErrorIs(t, err, sql.ErrNoRows)
+}
+
+func TestHtmxWriteRedirects(t *testing.T) {
+	f := newAdmin(t)
+
+	w := f.post(t, "/admin/settings", "settings", validSettings(), "HX-Request", "true", "HX-Request-Type", "partial")
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, "/admin/settings?saved=1", w.Header().Get("Hx-Redirect"))
+}
+
+func TestCents(t *testing.T) {
+	for in, want := range map[string]int64{"3.50": 350, "3,5": 350, "€ 4": 400, "0": 0, "12.05": 1205} {
+		got, err := cents(in)
+		require.NoError(t, err, in)
+		require.Equal(t, want, got, in)
+	}
+
+	for _, in := range []string{"", "-1", "3.505", "1e3", "1000"} {
+		_, err := cents(in)
+		require.Error(t, err, in)
+	}
+}
+
+// The admin's writes reach warm public pages: Changed is wired to the cache.
+func TestWritesReachPublicPages(t *testing.T) {
+	d := dbtest.Open(t)
+	dbtest.Night(t, d, "2026-11-24", true, dbtest.Score{Team: "Quizzly Bears", Points: 60})
+	dbtest.Music(t, d, "2026-11-24", "Colours in the title", 10)
+	dbtest.Night(t, d, "2026-11-30", false, dbtest.Score{Team: "Spoiler", Points: 80})
+	dbtest.Music(t, d, "2026-11-30", "Secret theme", 10)
+
+	set, err := static.Load()
+	require.NoError(t, err)
+
+	site := ui.Site{Assets: set, BaseURL: "https://quiz.example"}
+	clock := func() time.Time { return now }
+
+	srv, err := server.New(d, site, slog.New(slog.DiscardHandler), clock)
+	require.NoError(t, err)
+
+	pub := http.NewServeMux()
+	srv.Public(muxFunc(pub.Handle))
+
+	ah := New(d, site, srv.Changed, slog.New(slog.DiscardHandler), clock).Handler()
+
+	get := func(target string, headers ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+		for i := 0; i+1 < len(headers); i += 2 {
+			r.Header.Set(headers[i], headers[i+1])
+		}
+
+		w := httptest.NewRecorder()
+		pub.ServeHTTP(w, r)
+
+		return w
+	}
+	post := func(target string, v url.Values) int {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, target, strings.NewReader(v.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		ah.ServeHTTP(w, r)
+
+		return w.Code
+	}
+
+	require.NotContains(t, get("/music").Body.String(), "Secret theme")
+
+	require.Equal(t, http.StatusSeeOther, post("/admin/nights/2026-11-30/publish", url.Values{"form": {"publish"}, "released": {"1"}}))
+	require.Contains(t, get("/music").Body.String(), "Secret theme")
+	require.Equal(t, http.StatusOK, get("/rounds/2026-11-30").Code)
+
+	old := get("/leaderboard").Header().Get("ETag")
+
+	require.Equal(t, http.StatusSeeOther, post("/admin/nights/2026-11-30/publish", url.Values{"form": {"publish"}, "released": {"0"}}))
+	require.NotContains(t, get("/music").Body.String(), "Secret theme")
+	require.Equal(t, http.StatusNotFound, get("/rounds/2026-11-30").Code)
+	require.Equal(t, http.StatusOK, get("/leaderboard", "If-None-Match", old).Code, "an old ETag gets the new page")
+
+	// A round edited to nine songs leaves the archive at once.
+	v := url.Values{"form": {"info"}, "theme": {"Colours in the title"}}
+	for i := 1; i <= 9; i++ {
+		v.Set("title"+strconv.Itoa(i), "T")
+		v.Set("artist"+strconv.Itoa(i), "A")
+	}
+
+	require.Equal(t, http.StatusSeeOther, post("/admin/nights/2026-11-24/info", v))
+	require.NotContains(t, get("/music").Body.String(), "Colours in the title")
+}
+
+type muxFunc func(string, http.Handler)
+
+func (f muxFunc) Handle(p string, h http.Handler) { f(p, h) }
