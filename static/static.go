@@ -1,5 +1,5 @@
 // Package static embeds the site's files: the built stylesheet and fonts in
-// dist/ and the committed files (htmx) in files/.
+// dist/ and the committed files in files/.
 package static
 
 import (
@@ -18,7 +18,7 @@ func Load() (*assets.Set, error) {
 	return assets.New(fsys, assets.Config{
 		Prefix:   "/static/",
 		Roots:    []string{"files", "dist"},
-		Required: []string{"site.css", "htmx.min.js"},
+		Required: []string{"site.css"},
 		Missing:  "run go generate ./static",
 		// The fonts' licences, served beside them.
 		ContentTypes: map[string]string{".txt": "text/plain; charset=utf-8"},

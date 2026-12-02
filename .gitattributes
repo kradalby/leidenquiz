@@ -4,4 +4,3 @@
 flake.lock linguist-generated
 go.sum linguist-generated
 db/dbsqlc/** linguist-generated
-static/files/htmx.min.js linguist-generated

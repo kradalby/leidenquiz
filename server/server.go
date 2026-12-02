@@ -17,6 +17,7 @@ import (
 
 	"github.com/chasefleming/elem-go"
 	"github.com/kradalby/kra/htmx"
+	"github.com/kradalby/kra/htmxjs"
 	"github.com/kradalby/kra/render"
 	"github.com/kradalby/kra/seo"
 
@@ -68,6 +69,8 @@ type Mux interface {
 // Public registers the public pages; mount them on the local listener only,
 // so a third-party script on them never shares an origin with the admin.
 func (s *Server) Public(m Mux) {
+	// htmx, for the leaderboard toggle; the admin does not load it.
+	m.Handle("GET "+htmxjs.Prefix, htmxjs.Handler())
 	m.Handle("GET /{$}", s.page(s.home))
 	m.Handle("GET /leaderboard", s.page(s.board))
 	m.Handle("GET /music", s.page(s.music))

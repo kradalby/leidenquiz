@@ -55,11 +55,9 @@
             # prettier walks past the repo root for an .editorconfig; a
             # developer's would restyle what the sandboxed check sees.
             settings.formatter.prettier.options = [ "--no-editorconfig" ];
-            # Golden files are byte-exact renderer output, htmx is the
-            # pinned release (checks.htmx-vendored), dbsqlc is sqlc's.
+            # Golden files are byte-exact renderer output, dbsqlc is sqlc's.
             settings.global.excludes = [
               "**/testdata/**"
-              "static/files/htmx.min.js"
               "db/dbsqlc/**"
               ".tack/**"
             ];
@@ -67,11 +65,6 @@
         };
         tools = kn.goDevTools common;
 
-        # The vendored htmx must be exactly the pinned release.
-        htmx = pkgs.fetchurl {
-          url = "https://unpkg.com/htmx.org@4.0.0/dist/htmx.min.js";
-          hash = "sha256-5ITZFxqdswo5yPFuPXCdQTfzIRxln45hJYFmNQM9WT8=";
-        };
       in
       {
         packages.default = leidenquiz;
@@ -106,10 +99,6 @@
               '';
             }
           );
-          htmx-vendored = pkgs.runCommand "leidenquiz-htmx-vendored" { } ''
-            cmp ${htmx} ${./static/files/htmx.min.js}
-            touch $out
-          '';
         };
 
         devShells.default = pkgs.mkShell {

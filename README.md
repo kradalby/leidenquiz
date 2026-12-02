@@ -25,7 +25,7 @@ tailnet. Open <http://localhost:56670/admin/> to set the venue and nights.
 | `ui`             | every page, elem-go                                                     |
 | `server`         | public handlers through the `kra/render` cache, robots/sitemap/llms.txt |
 | `admin`          | tailnet admin behind `kra/tsauth`                                       |
-| `static`         | Tailwind input, font build, vendored htmx                               |
+| `static`         | Tailwind input and font build                                           |
 | `cmd/leidenquiz` | the `serve` command                                                     |
 
 The venue is data (admin › Settings), so the quiz can move without a code
@@ -43,4 +43,4 @@ internet. The tailnet node serves `/admin/`, `/static/` and the ops endpoints.
 ## Checks
 
 `nix flake check` builds, tests (race, shuffle), lints, checks formatting,
-regenerates sqlc and compares the vendored htmx with its pinned release.
+and regenerates sqlc. htmx comes from `kra/htmxjs`.

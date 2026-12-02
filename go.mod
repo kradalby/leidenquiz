@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/chasefleming/elem-go v0.37.0
 	github.com/juanfont/headscale v0.29.8
-	github.com/kradalby/kra v0.0.0-20261202102734-3e5dc60c998c
+	github.com/kradalby/kra v0.0.0-20261202211653-cb93f2bd1b55
 	github.com/peterbourgon/ff/v4 v4.0.0-beta.1
 	github.com/stretchr/testify v1.12.1
 	github.com/tailscale/squibble v0.0.0-20260831233316-9a4c8961e6f5

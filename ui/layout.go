@@ -10,6 +10,7 @@ import (
 	"github.com/chasefleming/elem-go/attrs"
 	"github.com/kradalby/kra/assets"
 	"github.com/kradalby/kra/htmx"
+	"github.com/kradalby/kra/htmxjs"
 	"github.com/kradalby/kra/seo"
 )
 
@@ -70,7 +71,7 @@ func Page(site Site, meta seo.Meta, nav Nav, body ...elem.Node) (*elem.Element, 
 
 	head = append(head,
 		elem.Link(attrs.Props{attrs.Rel: "stylesheet", attrs.Href: site.Assets.URL("site.css")}),
-		elem.Script(attrs.Props{attrs.Src: site.Assets.URL("htmx.min.js"), attrs.Defer: "true"}),
+		htmxjs.Script(),
 	)
 
 	if site.UmamiScript != "" && site.UmamiSiteID != "" {

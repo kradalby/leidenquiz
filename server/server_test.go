@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kradalby/kra/golden"
+	"github.com/kradalby/kra/htmxjs"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kradalby/leidenquiz/db"
@@ -314,6 +315,18 @@ func TestLLMsListsTheSitemapPages(t *testing.T) {
 	for _, secret := range []string{"Spoiler", "Secret theme", "2026-11-30", "/admin"} {
 		require.NotContains(t, llms, secret)
 	}
+}
+
+func TestHtmxScriptIsServed(t *testing.T) {
+	_, h := newServer(t, season(t))
+
+	src := regexp.MustCompile(`<script defer src="([^"]+)">`).FindStringSubmatch(body(t, get(t, h, "/leaderboard")))
+	require.NotNil(t, src)
+	require.True(t, strings.HasPrefix(src[1], htmxjs.Prefix), src[1])
+
+	w := get(t, h, src[1])
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Contains(t, w.Header().Get("Content-Type"), "javascript")
 }
 
 func TestPublicCSP(t *testing.T) {

@@ -1,8 +1,7 @@
-# Byte-exact files the text fixers must leave alone: the pinned htmx
-# release, sqlc's output and golden pages.
+# Byte-exact files the text fixers must leave alone: sqlc's output and
+# golden pages.
 exclude: |
   (?x)^(
-    static/files/htmx\.min\.js|
     db/dbsqlc/.*|
     .*/testdata/.*
   )$
