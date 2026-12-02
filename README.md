@@ -18,15 +18,15 @@ tailnet. Open <http://localhost:56670/admin/> to set the venue and nights.
 
 ## Layout
 
-| Package          | What                                                           |
-| ---------------- | -------------------------------------------------------------- |
-| `quiz`           | the rules: schedule, places, winner, standings                 |
-| `db`             | SQLite: `schema.sql` (squibble), `queries/` (sqlc)             |
-| `ui`             | every page, elem-go                                            |
-| `server`         | public handlers through the `kra/render` cache, robots/sitemap |
-| `admin`          | tailnet admin behind `kra/tsauth`                              |
-| `static`         | Tailwind input, font build, vendored htmx                      |
-| `cmd/leidenquiz` | the `serve` command                                            |
+| Package          | What                                                                    |
+| ---------------- | ----------------------------------------------------------------------- |
+| `quiz`           | the rules: schedule, places, winner, standings                          |
+| `db`             | SQLite: `schema.sql` (squibble), `queries/` (sqlc)                      |
+| `ui`             | every page, elem-go                                                     |
+| `server`         | public handlers through the `kra/render` cache, robots/sitemap/llms.txt |
+| `admin`          | tailnet admin behind `kra/tsauth`                                       |
+| `static`         | Tailwind input, font build, vendored htmx                               |
+| `cmd/leidenquiz` | the `serve` command                                                     |
 
 The venue is data (admin › Settings), so the quiz can move without a code
 change.

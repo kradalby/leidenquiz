@@ -2,10 +2,12 @@ package server
 
 import (
 	"database/sql"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -294,6 +296,24 @@ func TestRobotsAndSitemap(t *testing.T) {
 	}
 
 	require.NotContains(t, sm, "2026-11-30", "unpublished nights stay out")
+}
+
+func TestLLMsListsTheSitemapPages(t *testing.T) {
+	_, h := newServer(t, season(t))
+
+	w := get(t, h, "/llms.txt")
+	require.Equal(t, "text/plain; charset=utf-8", w.Header().Get("Content-Type"))
+
+	llms := body(t, w)
+	golden.HTML(t, "llms", llms)
+
+	for _, m := range regexp.MustCompile(`<loc>([^<]+)</loc>`).FindAllStringSubmatch(body(t, get(t, h, "/sitemap.xml")), -1) {
+		require.Contains(t, llms, "]("+html.UnescapeString(m[1])+")", "every sitemap page is in llms.txt")
+	}
+
+	for _, secret := range []string{"Spoiler", "Secret theme", "2026-11-30", "/admin"} {
+		require.NotContains(t, llms, secret)
+	}
 }
 
 func TestPublicCSP(t *testing.T) {

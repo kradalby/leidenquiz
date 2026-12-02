@@ -74,6 +74,7 @@ func (s *Server) Public(m Mux) {
 	m.Handle("GET /rounds/{date}", s.page(s.round))
 	m.Handle("GET /robots.txt", s.headers(http.HandlerFunc(s.robots)))
 	m.Handle("GET /sitemap.xml", s.headers(http.HandlerFunc(s.sitemap)))
+	m.Handle("GET /llms.txt", s.headers(http.HandlerFunc(s.llms)))
 	m.Handle("/", s.headers(http.HandlerFunc(s.notFound)))
 }
 
@@ -417,32 +418,56 @@ func (s *Server) robots(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte(seo.Robots(s.site.BaseURL, false)))
 }
 
+// pages is every indexable page, for sitemap.xml and llms.txt alike, so
+// neither can miss one.
+func pages(ctx context.Context, q *dbsqlc.Queries) ([]seo.Page, error) {
+	out := []seo.Page{
+		{Path: "/", Title: "Front page", Note: "when and where the next quiz is, the format, how to join"},
+	}
+
+	ys, err := q.ListResultYears(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(ys) == 0 {
+		out = append(out, seo.Page{Path: "/leaderboard", Title: "Leaderboard", Note: "the season's points and wins per team"})
+	}
+
+	for i, y := range ys {
+		p := seo.Page{Path: ui.BoardURL(int(y), int(ys[0]), false), Title: "Leaderboard " + strconv.Itoa(int(y))}
+		if i == 0 {
+			p.Note = "the current season's points and wins per team"
+		}
+
+		out = append(out, p)
+	}
+
+	out = append(out, seo.Page{Path: "/music", Title: "Music rounds", Note: "every song of round 7, with the theme of each night"})
+
+	dates, err := publicRounds(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, d := range dates {
+		out = append(out, seo.Page{Path: "/rounds/" + d, Title: "Results, " + ui.FullDate(d)})
+	}
+
+	return out, nil
+}
+
 func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	pages := []seo.Page{{Path: "/"}, {Path: "/leaderboard"}, {Path: "/music"}}
+
+	var ps []seo.Page
 
 	err := s.db.Read(ctx, func(q *dbsqlc.Queries) error {
-		ys, err := q.ListResultYears(ctx)
-		if err != nil {
-			return err
-		}
+		var err error
 
-		for i, y := range ys {
-			if i > 0 {
-				pages = append(pages, seo.Page{Path: ui.BoardURL(int(y), int(ys[0]), false)})
-			}
-		}
+		ps, err = pages(ctx, q)
 
-		dates, err := publicRounds(ctx, q)
-		if err != nil {
-			return err
-		}
-
-		for _, d := range dates {
-			pages = append(pages, seo.Page{Path: "/rounds/" + d})
-		}
-
-		return nil
+		return err
 	})
 	if err != nil {
 		s.fail(w, r, err)
@@ -450,7 +475,7 @@ func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	b, err := seo.Sitemap(s.site.BaseURL, pages)
+	b, err := seo.Sitemap(s.site.BaseURL, ps)
 	if err != nil {
 		s.fail(w, r, err)
 
@@ -461,4 +486,85 @@ func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
 	// Unpublishing must take a date out at once.
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write(b)
+}
+
+// llms is /llms.txt: the quiz in a few lines for AI assistants, from the
+// same settings and pages the site shows.
+func (s *Server) llms(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	var site seo.Site
+
+	err := s.db.Read(ctx, func(q *dbsqlc.Queries) error {
+		st, err := q.GetSettings(ctx)
+		if err != nil {
+			return err
+		}
+
+		today := quiz.Today(s.now())
+
+		ov, err := overrides(ctx, q, today)
+		if err != nil {
+			return err
+		}
+
+		next, ok, err := quiz.Next(defaults(st), ov, today, lookahead)
+		if err != nil {
+			return err
+		}
+
+		ps, err := pages(ctx, q)
+		if err != nil {
+			return err
+		}
+
+		site = llmsSite(st, next, ok, ps)
+
+		return nil
+	})
+	if err != nil {
+		s.fail(w, r, err)
+
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write([]byte(seo.LLMs(s.site.BaseURL, site)))
+}
+
+func llmsSite(st dbsqlc.Setting, next quiz.Occurrence, hasNext bool, ps []seo.Page) seo.Site {
+	day := time.Weekday(st.Weekday).String()
+
+	fee := ui.Fee(st.FeeCents) + " per person"
+	if st.FeeCents == 0 {
+		fee = "free to play"
+	}
+
+	facts := []string{
+		"When: every " + day + ", " + st.StartTime,
+		"Where: " + st.VenueName + ", " + st.VenueAddress + " (" + st.DefaultRoom + ")",
+		"Price: " + fee,
+	}
+	if st.ArriveNote != "" {
+		facts = append(facts, "Arrival: "+st.ArriveNote)
+	}
+
+	if st.BookingUrl != "" {
+		facts = append(facts, "Book a table: "+st.BookingUrl)
+	}
+
+	if hasNext {
+		facts = append(facts, "Next quiz: "+ui.FullDate(next.Date)+", "+next.Start+", "+next.Room)
+	}
+
+	return seo.Site{
+		Name: ui.SiteName,
+		Summary: "A pub quiz in Leiden every " + day + " at " + st.VenueName + ": eight rounds of ten questions, " +
+			"with a picture round (round 1) and a music round (round 7). Teams of up to six play for the prize; larger teams can play but cannot win it.",
+		Facts: facts,
+		Body: "The leaderboard adds up each team's points over a calendar year. A win is first place among teams of six or fewer. " +
+			"Results and the songs of the music round go on the site after each quiz.",
+		Sections: []seo.Section{{Title: "Pages", Items: seo.PageItems(ps)}},
+	}
 }
