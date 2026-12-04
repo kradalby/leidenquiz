@@ -75,6 +75,7 @@ func (s *Server) Public(m Mux) {
 	m.Handle("GET /leaderboard", s.page(s.board))
 	m.Handle("GET /music", s.page(s.music))
 	m.Handle("GET /rounds/{date}", s.page(s.round))
+	m.Handle("GET /api/v1/nights/{date}", s.headers(http.HandlerFunc(s.roundJSON)))
 	m.Handle("GET /robots.txt", s.headers(http.HandlerFunc(s.robots)))
 	m.Handle("GET /sitemap.xml", s.headers(http.HandlerFunc(s.sitemap)))
 	m.Handle("GET /llms.txt", s.headers(http.HandlerFunc(s.llms)))
@@ -259,15 +260,21 @@ func (s *Server) buildHome(ctx context.Context, q *dbsqlc.Queries) (*elem.Elemen
 		return nil, err
 	}
 
+	latest, err := q.LatestResultDate(ctx)
+	if err != nil && !isNoRows(err) {
+		return nil, fmt.Errorf("latest result date: %w", err)
+	}
+
 	h := ui.Home{
-		Weekday:  d.Weekday,
-		Venue:    venue(st),
-		Next:     next,
-		HasNext:  ok,
-		FeeCents: st.FeeCents,
-		Arrive:   st.ArriveNote,
-		Season:   season,
-		Top:      quiz.Podium(quiz.Standings(nights, false)),
+		LatestResults: latest,
+		Weekday:       d.Weekday,
+		Venue:         venue(st),
+		Next:          next,
+		HasNext:       ok,
+		FeeCents:      st.FeeCents,
+		Arrive:        st.ArriveNote,
+		Season:        season,
+		Top:           quiz.Podium(quiz.Standings(nights, false)),
 	}
 	if first[0].Cancelled {
 		h.Skipped = &first[0]

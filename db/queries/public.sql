@@ -19,7 +19,7 @@ SELECT * FROM nights WHERE date = ?;
 
 -- name: ListReleasedResults :many
 -- Results of published nights in [from, to), for standings.
-SELECT r.date, r.team_id, t.name AS team_name, r.halfpoints, r.big_team, n.tiebreak_team_id
+SELECT r.date, r.team_id, t.name AS team_name, r.score_tenths, r.big_team, n.tiebreak_team_id
 FROM results r
 JOIN nights n ON n.date = r.date
 JOIN teams t ON t.id = r.team_id
@@ -59,3 +59,8 @@ SELECT date, pos, sha, answer FROM pictures WHERE date = ? ORDER BY pos;
 
 -- name: SeedSeasonNote :exec
 INSERT INTO seasons (year, note) VALUES (?, ?) ON CONFLICT (year) DO NOTHING;
+
+-- name: LatestResultDate :one
+SELECT date FROM nights n
+WHERE n.released = 1 AND n.cancelled = 0 AND EXISTS (SELECT 1 FROM results r WHERE r.date = n.date)
+ORDER BY date DESC LIMIT 1;

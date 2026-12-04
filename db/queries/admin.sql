@@ -38,7 +38,10 @@ LIMIT ?;
 INSERT INTO teams (name, name_key) VALUES (?, ?) RETURNING id;
 
 -- name: InsertResult :exec
-INSERT INTO results (date, team_id, halfpoints, rounds, big_team, raw_name) VALUES (?, ?, ?, ?, ?, ?);
+INSERT INTO results (date, team_id, score_tenths, rounds, big_team, raw_name, players, entry_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (date, team_id) DO UPDATE SET
+  score_tenths = excluded.score_tenths, rounds = excluded.rounds, big_team = excluded.big_team,
+  raw_name = excluded.raw_name, players = excluded.players;
 
 -- name: SetSeasonNote :exec
 INSERT INTO seasons (year, note) VALUES (?, ?) ON CONFLICT (year) DO UPDATE SET note = excluded.note;
@@ -60,7 +63,39 @@ DELETE FROM nights WHERE date = ?;
 
 -- name: ListNightResults :many
 -- Every result of one night, published or not, for admin checks.
-SELECT r.team_id, t.name AS team_name, r.halfpoints, r.big_team
+SELECT r.team_id, t.name AS team_name, r.score_tenths, r.big_team, r.raw_name, r.rounds, r.players
 FROM results r JOIN teams t ON t.id = r.team_id
 WHERE r.date = ?
-ORDER BY r.halfpoints DESC, t.name;
+ORDER BY r.entry_order, r.score_tenths DESC, t.name;
+
+-- name: ListTeams :many
+SELECT * FROM teams ORDER BY name_key;
+
+-- name: ListAliases :many
+SELECT * FROM team_aliases;
+
+-- name: CreateAlias :exec
+INSERT INTO team_aliases (spelling, team_id) VALUES (?, ?);
+
+-- name: SetScoreReviewState :exec
+UPDATE nights SET version = ?, round_caps = ?, tiebreak_team_id = ? WHERE date = ?;
+
+-- name: BumpNightVersion :exec
+UPDATE nights SET version = ? WHERE date = ?;
+
+-- name: RenameTeam :execrows
+UPDATE teams SET name = ?, name_key = ? WHERE id = ?;
+
+-- name: DeleteAlias :execrows
+DELETE FROM team_aliases WHERE team_id = ? AND spelling = ?;
+
+-- name: DeleteTeam :execrows
+DELETE FROM teams WHERE id = sqlc.arg(id) AND NOT EXISTS (
+  SELECT 1 FROM results WHERE team_id = sqlc.arg(id)
+);
+
+-- name: SetUploadPrompt :exec
+UPDATE settings SET upload_prompt = ? WHERE id = 1;
+
+-- name: DeleteTeamResult :exec
+DELETE FROM results WHERE date = ? AND team_id = ?;

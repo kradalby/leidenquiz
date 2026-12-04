@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/chasefleming/elem-go"
@@ -12,9 +13,10 @@ import (
 type Placed struct {
 	Place  int
 	Name   string
-	Half   int64
+	Tenths int64
 	Big    bool
 	Winner bool
+	Scores []*int64
 }
 
 // Round is one published night.
@@ -27,6 +29,7 @@ type Round struct {
 	// Board is the leaderboard of the night's season.
 	Board   string
 	Results []Placed
+	Caps    []*int64
 	// Music is nil until the round is complete.
 	Music *MusicRound
 }
@@ -53,7 +56,7 @@ func RoundPage(site Site, r Round) (*elem.Element, error) {
 			h1(elem.Text("Results "), em(DayMonth(r.Date))),
 			elem.P(attrs.Props{attrs.Class: "m-0 text-base text-muted"}, elem.Text(where)),
 		),
-		results(r.Results),
+		results(r.Results, r.Caps),
 	}
 
 	if r.Music != nil {
@@ -65,10 +68,25 @@ func RoundPage(site Site, r Round) (*elem.Element, error) {
 	return Page(site, meta, NavNone, container("gap-9 pt-10 pb-[72px]", body...))
 }
 
-func results(rs []Placed) elem.Node {
+func results(rs []Placed, caps []*int64) elem.Node {
 	if len(rs) == 0 {
 		return elem.P(attrs.Props{attrs.Class: "m-0 text-lg text-body"}, elem.Text("No scores for this quiz."))
 	}
+
+	var count int
+	for _, r := range rs {
+		count = max(count, len(r.Scores))
+	}
+
+	headers := []elem.Node{
+		elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "py-3.5 pr-2 pl-5"}, elem.Text("Place")),
+		elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "px-2 py-3.5"}, elem.Text("Team")),
+	}
+	for i := range count {
+		headers = append(headers, elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "px-2 py-3.5 text-right"},
+			elem.Text("R"+strconv.Itoa(i+1))))
+	}
+	headers = append(headers, elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "py-3.5 pr-5 pl-2 text-right"}, elem.Text("Score")))
 
 	rows := make([]elem.Node, 0, len(rs))
 	for _, r := range rs {
@@ -81,20 +99,43 @@ func results(rs []Placed) elem.Node {
 			name = append(name, elem.Span(attrs.Props{attrs.Class: "ml-2 rounded-full bg-chip px-2 py-0.5 text-xs font-medium whitespace-nowrap text-muted"}, elem.Text("7+ players")))
 		}
 
-		rows = append(rows, elem.Tr(attrs.Props{attrs.Class: "border-t border-line-soft"},
+		cells := []elem.Node{
 			elem.Td(attrs.Props{attrs.Class: "w-12 py-3.5 pr-2 pl-5"}, placeChip(r.Place)),
 			elem.Td(attrs.Props{attrs.Class: "px-2 py-3.5 font-semibold"}, name...),
-			elem.Td(attrs.Props{attrs.Class: "py-3.5 pr-5 pl-2 text-right"}, elem.Text(Points(r.Half))),
-		))
+		}
+		for i := range count {
+			text, status := "—", "Unrecorded"
+			if i < len(r.Scores) && r.Scores[i] != nil {
+				score := *r.Scores[i]
+				text, status = Points(score), ""
+				if i < len(caps) && caps[i] != nil {
+					limit := *caps[i]
+					text += "/" + Points(limit)
+					switch {
+					case score == limit:
+						status = "Perfect"
+					case score > limit:
+						status = "Above maximum"
+					}
+				}
+			}
+			cell := attrs.Props{attrs.Class: "whitespace-nowrap px-2 py-3.5 text-right"}
+			if status != "" {
+				cell[attrs.AriaLabel] = text + " · " + status
+				cell[attrs.Title] = status
+				if status != "Unrecorded" {
+					cell[attrs.Class] += " bg-chip font-semibold"
+				}
+			}
+			cells = append(cells, elem.Td(cell, elem.Text(text)))
+		}
+		cells = append(cells, elem.Td(attrs.Props{attrs.Class: "py-3.5 pr-5 pl-2 text-right"}, elem.Text(Points(r.Tenths))))
+		rows = append(rows, elem.Tr(attrs.Props{attrs.Class: "border-t border-line-soft"}, cells...))
 	}
 
-	return elem.Section(attrs.Props{attrs.Class: "overflow-hidden rounded-[20px] border-[1.5px] border-ink bg-white"},
+	return elem.Section(attrs.Props{attrs.Class: "overflow-x-auto rounded-[20px] border-[1.5px] border-ink bg-white", attrs.Tabindex: "0", attrs.AriaLabel: "Quiz scores"},
 		elem.Table(attrs.Props{attrs.Class: "w-full border-collapse text-base tabular-nums"},
-			elem.THead(nil, elem.Tr(attrs.Props{attrs.Class: "bg-paper text-left text-[13px] text-muted"},
-				elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "py-3.5 pr-2 pl-5 font-medium"}, elem.Text("Place")),
-				elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "px-2 py-3.5 font-medium"}, elem.Text("Team")),
-				elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "py-3.5 pr-5 pl-2 text-right font-medium"}, elem.Text("Points")),
-			)),
+			elem.THead(nil, elem.Tr(attrs.Props{attrs.Class: "bg-paper text-left text-[13px] text-muted"}, headers...)),
 			elem.TBody(nil, rows...),
 		),
 	)

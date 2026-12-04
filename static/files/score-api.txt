@@ -1,0 +1,69 @@
+Leidenquiz score upload API
+
+Use the admin origin over Tailscale. The same admin capability grants browser
+and API access. Send Accept: application/json for JSON reads. A non-tailnet
+client can hand its JSON to an admin for upload.
+
+GET /admin/teams
+  Canonical team IDs, display names and confirmed aliases.
+POST /admin/teams
+  JSON with action, team_id and name. Actions are create, rename, add_alias,
+  remove_alias and delete. Create ignores team_id. Delete requires a team
+  without recorded results. Rename remembers the previous spelling.
+GET /admin/nights/{date}/scores
+  Saved score draft, version and music. A new date has an empty version.
+POST /admin/nights/{date}/import
+  Send a JSON or HuJSON document. Preview is read-only. Save is transactional
+  and updates the supplied team rows. Other teams and omitted music fields
+  stay as saved. To remove results, include a delete_team_ids array of
+  canonical IDs for this night and preview that payload before saving. Publish separately in Admin. Use the same payload for both
+  requests. Never send a QLI Master team id as a Leidenquiz team_id.
+
+Example document (ordinary points, with the original spelling in name)
+
+{
+  "date": "2026-07-21",
+  "config": {"rounds": 8, "round_max_points": {"1": 10, "7": 15}},
+  "teams": [{"name": "Dark horse", "players": "4", "scores": {"1": 0, "7": 11.5}}],
+  "matches": {"Dark horse": {"team_id": 42}},
+  "music": {"theme": "Toys and games"}
+}
+
+Native QLI Master files use the same config and teams fields. The date comes
+from the URL when the file has none. QLI Master uses round_max_points first,
+then max_points, then questions_per_round. Supply only source-backed limits.
+Round keys run from 1 to 8. Omit unrecorded scores and use 0 for recorded zero.
+Scores are precise to one decimal. For a totals-only result, include the
+team in teams and add its figure to totals, keyed by source name. When round
+scores are partial, a supplied total must be at least their sum. With no
+supplied total, the score is the sum of the recorded rounds, as in QLI Master.
+
+A matches entry is optional for an exact name or confirmed alias. To link a
+variant for this night, use its confirmed team_id. Set remember_alias to true
+only when the spelling should resolve to that team in future. Use new: true
+only for a confirmed new team. Duplicate mappings for a night are rejected.
+
+Music can include theme, playlist_url and songs. Send the songs array only
+when replacing the full answer key, with entries ordered as played and each
+containing title and artist. An empty array explicitly clears the key.
+
+Example session (from a tailnet-enabled shell)
+
+  base=https://leidenquiz-beta.dalby.ts.net/admin
+  night=$base/nights/2026-07-21
+  curl -fsS -H 'Accept: application/json' "$base/teams"
+  curl -fsS -H 'Accept: application/json' "$night/scores"
+  curl -fsS -H 'Content-Type: application/json' --data-binary @scores.json "$night/import" > review.json
+
+Inspect review.Rows and review.Issues. Resolve unknown matches and review again.
+After checking the preview, submit the same file with its review token and
+version.
+
+  token=$(jq -er '.review.Token | select(length > 0)' review.json)
+  version=$(jq -r '.review.Version' review.json)
+  curl -fsS -H 'Content-Type: application/json' -H "If-Match: \"$version\"" -H "X-Review-Token: $token" --data-binary @scores.json "$night/import"
+  curl -fsS -H 'Accept: application/json' "$night/scores"
+
+422 means the review has validation errors. 409 means the night or its matches
+changed. Fetch the latest data and preview again. A successful save has
+saved: true. For published results see GET /api/v1/nights/{date}.

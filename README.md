@@ -40,6 +40,21 @@ internet. The tailnet node serves `/admin/`, `/static/` and the ops endpoints.
 - `/metrics`, `/debug/` and the rest need `kradalby.no/cap/ops`; see
   `kra/web/README.md`.
 
+## Enter scores
+
+Open a date in Admin to enter or edit scores manually. The form shows the
+canonical team beside each source name. Use **Upload file or copy LLM prompt**
+for JSON or HuJSON from QLI Master, or to have an agent convert a spreadsheet.
+The import previews team matches and then updates the submitted teams in one
+transaction. Published nights must be unpublished before editing scores.
+Publish is a separate action.
+
+The [score upload API guide](static/files/score-api.txt) covers the JSON
+contract, team directory and alias operations, preview and save. It is also
+served at `/static/score-api.txt`. Edit the copyable prompt at `/admin/api`.
+Published quiz details are available at `/rounds/{date}` and
+`/api/v1/nights/{date}`.
+
 ## Checks
 
 `nix flake check` builds, tests (race, shuffle), lints, checks formatting,

@@ -67,6 +67,10 @@ const inputClass = "min-h-11 w-full min-w-0 rounded-lg border-[1.5px] border-mut
 
 // AdminPage wraps an admin body: no analytics, never indexed.
 func AdminPage(site Site, title, flash, problem string, body ...elem.Node) *elem.Element {
+	return adminPage(site, title, flash, problem, "max-w-[860px]", body...)
+}
+
+func adminPage(site Site, title, flash, problem, width string, body ...elem.Node) *elem.Element {
 	notes := []elem.Node{}
 	if flash != "" {
 		notes = append(notes, elem.P(attrs.Props{attrs.Role: "status", attrs.Class: "m-0 rounded-xl bg-mist px-4 py-3"}, elem.Text(flash)))
@@ -86,7 +90,7 @@ func AdminPage(site Site, title, flash, problem string, body ...elem.Node) *elem
 			elem.Link(attrs.Props{attrs.Rel: "stylesheet", attrs.Href: site.Assets.URL("site.css")}),
 		),
 		elem.Body(attrs.Props{attrs.Class: "min-h-screen antialiased"},
-			elem.Header(attrs.Props{attrs.Class: "mx-auto flex max-w-[860px] flex-wrap items-center justify-between gap-4 px-4 py-4"},
+			elem.Header(attrs.Props{attrs.Class: "mx-auto flex flex-wrap items-center justify-between gap-4 px-4 py-4 " + width},
 				elem.A(attrs.Props{attrs.Href: "/admin/", attrs.Class: "font-display flex items-center gap-2.5 text-xl font-semibold text-ink no-underline"},
 					logo(), elem.Text("Admin")),
 				elem.Nav(attrs.Props{attrs.AriaLabel: "Admin", attrs.Class: "-mx-3 flex flex-wrap text-[15px]"},
@@ -94,7 +98,7 @@ func AdminPage(site Site, title, flash, problem string, body ...elem.Node) *elem
 					elem.A(attrs.Props{attrs.Href: "/admin/settings", attrs.Class: "p-3 text-ink"}, elem.Text("Settings")),
 				),
 			),
-			elem.Main(attrs.Props{attrs.Class: "mx-auto flex max-w-[860px] flex-col gap-8 px-4 pt-4 pb-16"},
+			elem.Main(attrs.Props{attrs.Class: "mx-auto flex flex-col gap-8 px-4 pt-4 pb-16 " + width},
 				append(append([]elem.Node{elem.H1(attrs.Props{attrs.Class: "font-display m-0 text-4xl font-medium"}, elem.Text(title))}, notes...), body...)...),
 		),
 	)
@@ -208,12 +212,13 @@ func AdminIndexPage(site Site, coming, recent []AdminNightRow, flash string) *el
 	}
 
 	return AdminPage(site, "Nights", flash, "",
+		section("Recent", list(recent)),
+		section("Coming", list(coming)),
 		elem.Form(attrs.Props{attrs.Method: "get", attrs.Action: "/admin/nights", attrs.Class: "flex flex-wrap items-end gap-3"},
 			field("Go to a date", "date", "", attrs.Props{attrs.Type: "date", attrs.Required: "true"}),
 			submit("Open"),
 		),
-		section("Coming", list(coming)),
-		section("Recent", list(recent)),
+		elem.A(attrs.Props{attrs.Href: "/admin/teams"}, elem.Text("Manage teams and aliases")),
 	)
 }
 
@@ -222,6 +227,9 @@ func AdminNightPage(site Site, n AdminNight, flash, problem string) *elem.Elemen
 	base := "/admin/nights/" + n.Date
 
 	body := []elem.Node{
+		section("Scores",
+			elem.A(attrs.Props{attrs.Href: base + "/scores"}, elem.Text("Enter or review whole-night scores")),
+			elem.A(attrs.Props{attrs.Href: base + "/import"}, elem.Text("Upload file or copy LLM prompt"))),
 		section("Publish", form(base+"/publish", "publish", publishControls(n)...)),
 	}
 

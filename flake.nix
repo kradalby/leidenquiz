@@ -41,7 +41,10 @@
           inherit (leidenquiz) vendorHash;
           goSource = inputs.go;
           package = leidenquiz;
-          extraSrc = [ ./db/schema.sql ];
+          extraSrc = [
+            ./db/schema.sql
+            ./admin/upload-prompt.txt
+          ];
           embedDirs = [ ./static/files ];
           prettier = true;
           fmtExts = [ "sh" ];

@@ -69,10 +69,18 @@ func Headers(next http.Handler) http.Handler {
 func (a *Admin) Handler() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /admin/{$}", a.index)
+	m.HandleFunc("GET /admin/api", a.apiGuide)
+	m.HandleFunc("POST /admin/api/prompt", a.posted("upload-prompt", a.saveUploadPrompt))
+	m.HandleFunc("GET /admin/teams", a.teams)
+	m.HandleFunc("POST /admin/teams", a.changeTeam)
 	m.HandleFunc("GET /admin/settings", a.settings)
 	m.HandleFunc("POST /admin/settings", a.posted("settings", a.saveSettings))
 	m.HandleFunc("GET /admin/nights", a.lookup)
 	m.HandleFunc("GET /admin/nights/{date}", a.night)
+	m.HandleFunc("GET /admin/nights/{date}/scores", a.scores)
+	m.HandleFunc("GET /admin/nights/{date}/import", a.importPage)
+	m.HandleFunc("POST /admin/nights/{date}/import", a.postImport)
+	m.HandleFunc("POST /admin/nights/{date}/scores", a.posted("scores", a.postScores))
 	m.HandleFunc("POST /admin/nights/{date}/schedule", a.posted("schedule", a.saveSchedule))
 	m.HandleFunc("POST /admin/nights/{date}/info", a.posted("info", a.saveInfo))
 	m.HandleFunc("POST /admin/nights/{date}/played", a.posted("played", a.savePlayed))
@@ -84,7 +92,7 @@ func (a *Admin) Handler() http.Handler {
 	return m
 }
 
-// maxForm bounds a form body; the largest, a night's music, is a few KB.
+// maxForm bounds a form body; including whole-night score entry.
 const maxForm = 64 << 10
 
 // posted parses the form before anything opens a transaction, and refuses a
@@ -462,7 +470,7 @@ func (a *Admin) nightView(ctx context.Context, date string) (ui.AdminNight, erro
 
 		nr := make([]quiz.Result, 0, len(results))
 		for _, r := range results {
-			nr = append(nr, quiz.Result{TeamID: r.TeamID, Team: r.TeamName, Half: r.Halfpoints, Big: r.BigTeam != 0})
+			nr = append(nr, quiz.Result{TeamID: r.TeamID, Team: r.TeamName, Tenths: r.ScoreTenths, Big: r.BigTeam != 0})
 		}
 
 		if leaders := quiz.Leaders(nr); len(leaders) > 1 {
@@ -515,10 +523,16 @@ func typed(v *ui.AdminNight, r *http.Request) {
 	case "schedule":
 		v.Start, v.Room, v.Note, v.Cancelled = f.Get("start"), f.Get("room"), f.Get("note"), f.Get("cancelled") == "1"
 	case "info":
-		v.Quizmaster, v.Theme, v.Playlist = f.Get("quizmaster"), f.Get("theme"), f.Get("playlist")
-		for i := range v.Tracks {
-			pos := strconv.Itoa(i + 1)
-			v.Tracks[i] = ui.Track{Title: f.Get("title" + pos), Artist: f.Get("artist" + pos)}
+		for name, current := range map[string]*string{"quizmaster": &v.Quizmaster, "theme": &v.Theme, "playlist": &v.Playlist} {
+			if f.Has(name) {
+				*current = f.Get(name)
+			}
+		}
+		if hasTrackFields(f) {
+			for i := range v.Tracks {
+				pos := strconv.Itoa(i + 1)
+				v.Tracks[i] = ui.Track{Title: f.Get("title" + pos), Artist: f.Get("artist" + pos)}
+			}
 		}
 	case "played":
 		v.PlayedVenue, v.PlayedRoom, v.PlayedTime = f.Get("venue"), f.Get("room"), f.Get("time")
@@ -644,55 +658,82 @@ func (a *Admin) saveSchedule(w http.ResponseWriter, r *http.Request) {
 
 func (a *Admin) saveInfo(w http.ResponseWriter, r *http.Request) {
 	a.write(w, r, func(ctx context.Context, q *dbsqlc.Queries, date string) error {
-		qm, err := text(r, "quizmaster", "Quizmaster", false)
+		n, err := q.GetNight(ctx, date)
 		if err != nil {
 			return err
 		}
-
-		theme, err := text(r, "theme", "Music theme", false)
-		if err != nil {
-			return err
+		p := dbsqlc.SetNightInfoParams{
+			Date: date, Quizmaster: n.Quizmaster, MusicTheme: n.MusicTheme, PlaylistUrl: n.PlaylistUrl,
 		}
-
-		playlist, err := link(r, "playlist", "Playlist link")
-		if err != nil {
-			return err
+		f := r.PostForm
+		for _, field := range []struct {
+			name, label string
+			current     *sql.NullString
+		}{{"quizmaster", "Quizmaster", &p.Quizmaster}, {"theme", "Music theme", &p.MusicTheme}} {
+			if f.Has(field.name) {
+				value, err := text(r, field.name, field.label, false)
+				if err != nil {
+					return err
+				}
+				*field.current = optional(value)
+			}
 		}
-
-		if err := q.SetNightInfo(ctx, dbsqlc.SetNightInfoParams{
-			Date: date, Quizmaster: optional(qm), MusicTheme: optional(theme), PlaylistUrl: optional(playlist),
-		}); err != nil {
-			return err
-		}
-
-		if err := q.DeleteTracks(ctx, date); err != nil {
-			return err
-		}
-
-		for i := 1; i <= 10; i++ {
-			pos := strconv.Itoa(i)
-
-			title, err := text(r, "title"+pos, "Song "+pos+" title", false)
+		if f.Has("playlist") {
+			value, err := link(r, "playlist", "Playlist link")
 			if err != nil {
 				return err
 			}
-
-			artist, err := text(r, "artist"+pos, "Song "+pos+" artist", false)
-			if err != nil {
-				return err
-			}
-
-			if title == "" && artist == "" {
-				continue
-			}
-
-			if err := q.InsertTrack(ctx, dbsqlc.InsertTrackParams{Date: date, Pos: int64(i), Title: title, Artist: artist}); err != nil {
-				return err
-			}
+			p.PlaylistUrl = optional(value)
+		}
+		if err := q.SetNightInfo(ctx, p); err != nil {
+			return err
 		}
 
-		return nil
+		if err := saveTracks(ctx, q, r, date); err != nil {
+			return err
+		}
+		return q.BumpNightVersion(ctx, dbsqlc.BumpNightVersionParams{Date: date, Version: rand.Text()})
 	})
+}
+
+func hasTrackFields(f url.Values) bool {
+	for i := 1; i <= 10; i++ {
+		pos := strconv.Itoa(i)
+		if f.Has("title"+pos) || f.Has("artist"+pos) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func saveTracks(ctx context.Context, q *dbsqlc.Queries, r *http.Request, date string) error {
+	if !hasTrackFields(r.PostForm) {
+		return nil
+	}
+	if err := q.DeleteTracks(ctx, date); err != nil {
+		return err
+	}
+
+	for i := 1; i <= 10; i++ {
+		pos := strconv.Itoa(i)
+		title, err := text(r, "title"+pos, "Song "+pos+" title", false)
+		if err != nil {
+			return err
+		}
+		artist, err := text(r, "artist"+pos, "Song "+pos+" artist", false)
+		if err != nil {
+			return err
+		}
+		if title == "" && artist == "" {
+			continue
+		}
+		if err := q.InsertTrack(ctx, dbsqlc.InsertTrackParams{Date: date, Pos: int64(i), Title: title, Artist: artist}); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func (a *Admin) savePlayed(w http.ResponseWriter, r *http.Request) {
@@ -732,7 +773,11 @@ func (a *Admin) saveTiebreak(w http.ResponseWriter, r *http.Request) {
 			return inputError("Pick one of the teams tied for first.")
 		}
 
-		return q.SetTiebreak(ctx, dbsqlc.SetTiebreakParams{Date: date, TiebreakTeamID: sql.NullInt64{Int64: id, Valid: true}})
+		if err := q.SetTiebreak(ctx, dbsqlc.SetTiebreakParams{Date: date, TiebreakTeamID: sql.NullInt64{Int64: id, Valid: true}}); err != nil {
+			return err
+		}
+
+		return q.BumpNightVersion(ctx, dbsqlc.BumpNightVersionParams{Date: date, Version: rand.Text()})
 	})
 }
 
@@ -744,7 +789,7 @@ func leaders(ctx context.Context, q *dbsqlc.Queries, date string) ([]int64, erro
 
 	rs := make([]quiz.Result, 0, len(rows))
 	for _, r := range rows {
-		rs = append(rs, quiz.Result{TeamID: r.TeamID, Half: r.Halfpoints, Big: r.BigTeam != 0})
+		rs = append(rs, quiz.Result{TeamID: r.TeamID, Tenths: r.ScoreTenths, Big: r.BigTeam != 0})
 	}
 
 	return quiz.Leaders(rs), nil
@@ -870,7 +915,11 @@ func (a *Admin) deleteResults(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 
-		return q.SetTiebreak(ctx, dbsqlc.SetTiebreakParams{Date: date})
+		if err := q.SetTiebreak(ctx, dbsqlc.SetTiebreakParams{Date: date}); err != nil {
+			return err
+		}
+
+		return q.BumpNightVersion(ctx, dbsqlc.BumpNightVersionParams{Date: date, Version: rand.Text()})
 	})
 }
 

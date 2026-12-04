@@ -64,7 +64,7 @@ func Night(tb testing.TB, d *db.DB, date string, released bool, scores ...Score)
 		}
 
 		require.NoError(tb, d.InsertResult(ctx, dbsqlc.InsertResultParams{
-			Date: date, TeamID: id, Halfpoints: int64(s.Points * 2), Rounds: sql.NullString{}, BigTeam: big, RawName: s.Team,
+			Date: date, TeamID: id, ScoreTenths: int64(s.Points * 10), Rounds: sql.NullString{}, BigTeam: big, RawName: s.Team,
 		}))
 	}
 }

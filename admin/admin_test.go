@@ -470,3 +470,47 @@ func TestWritesReachPublicPages(t *testing.T) {
 type muxFunc func(string, http.Handler)
 
 func (f muxFunc) Handle(p string, h http.Handler) { f(p, h) }
+
+func TestScoreReviewRequiresMatchingTotal(t *testing.T) {
+	f := newAdmin(t)
+	path := "/admin/nights/2025-09-17/scores"
+	v := url.Values{
+		"rows": {"1"}, "name0": {"Quiz Queens"}, "team0": {"new"}, "total0": {"54.5"},
+	}
+	for i, score := range []string{"7", "9", "4", "6", "4", "7.6", "8.5", "8.5"} {
+		v.Set("round0-"+strconv.Itoa(i+1), score)
+	}
+	w := f.post(t, path, "scores", v)
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "54.6")
+	_, err := f.db.GetNight(t.Context(), "2025-09-17")
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	require.Zero(t, f.changed)
+}
+
+func TestMusicOnlySavePreservesOmittedFields(t *testing.T) {
+	f := newAdmin(t)
+	date := "2026-11-24"
+	path := "/admin/nights/" + date + "/info"
+	require.Equal(t, http.StatusSeeOther, f.post(t, path, "info", musicForm("Rain", "https://open.example/list")).Code)
+
+	w := f.post(t, path, "info", url.Values{"theme": {"Clouds"}})
+	require.Equal(t, http.StatusSeeOther, w.Code)
+	night := f.night(t, date)
+	require.Equal(t, "Sam", night.Quizmaster.String)
+	require.Equal(t, "https://open.example/list", night.PlaylistUrl.String)
+	require.Equal(t, "Clouds", night.MusicTheme.String)
+	tracks, err := f.db.ListTracks(t.Context(), date)
+	require.NoError(t, err)
+	require.Len(t, tracks, 10)
+	require.Equal(t, "Song 2", tracks[1].Title)
+
+	w = f.post(t, path, "info", url.Values{"title2": {"Edited"}, "artist2": {"Artist 2"}})
+	require.Equal(t, http.StatusSeeOther, w.Code)
+	tracks, err = f.db.ListTracks(t.Context(), date)
+	require.NoError(t, err)
+	require.Len(t, tracks, 1)
+	require.EqualValues(t, 2, tracks[0].Pos)
+	require.Equal(t, "Edited", tracks[0].Title)
+	require.Equal(t, "Clouds", f.night(t, date).MusicTheme.String)
+}

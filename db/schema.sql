@@ -9,7 +9,8 @@ CREATE TABLE settings (
   venue_address TEXT NOT NULL,
   map_url TEXT NOT NULL,
   booking_url TEXT NOT NULL,
-  default_room TEXT NOT NULL
+  default_room TEXT NOT NULL,
+  upload_prompt TEXT NOT NULL DEFAULT ''
 ) STRICT;
 
 CREATE TABLE teams (
@@ -40,7 +41,9 @@ CREATE TABLE nights (
   version TEXT NOT NULL,
   tiebreak_team_id INTEGER REFERENCES teams (id),
   music_theme TEXT,
-  playlist_url TEXT
+  playlist_url TEXT,
+  -- JSON array of caps in tenths, with null for an unknown round.
+  round_caps TEXT
 ) STRICT;
 
 CREATE TABLE team_aliases (
@@ -52,12 +55,14 @@ CREATE TABLE team_aliases (
 CREATE TABLE results (
   date TEXT NOT NULL REFERENCES nights (date) ON DELETE CASCADE,
   team_id INTEGER NOT NULL REFERENCES teams (id),
-  -- Points times two: half points without floats.
-  halfpoints INTEGER NOT NULL CHECK (halfpoints >= 0),
-  -- JSON array of halfpoints per round, when the source had rounds.
+  -- Tenths keep sums, ties and ranking exact.
+  score_tenths INTEGER NOT NULL CHECK (score_tenths >= 0),
+  -- JSON array of tenths per round, when the source had rounds.
   rounds TEXT,
   big_team INTEGER NOT NULL DEFAULT 0 CHECK (big_team IN (0, 1)),
   raw_name TEXT NOT NULL,
+  players INTEGER CHECK (players > 0),
+  entry_order INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (date, team_id)
 ) STRICT;
 

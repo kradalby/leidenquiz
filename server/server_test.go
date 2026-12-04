@@ -338,3 +338,26 @@ func TestPublicCSP(t *testing.T) {
 	_, err = publicCSP("http://umami.example/script.js")
 	require.Error(t, err)
 }
+
+func TestPublishedRoundScores(t *testing.T) {
+	d := dbtest.Open(t)
+	const date = "2026-11-24"
+	id := dbtest.Team(t, d, "Dark Horse")
+	dbtest.Night(t, d, date, true)
+	require.NoError(t, d.InsertResult(t.Context(), dbsqlc.InsertResultParams{
+		Date: date, TeamID: id, ScoreTenths: 210, Rounds: sql.NullString{String: "[100,null,110,0]", Valid: true},
+	}))
+	require.NoError(t, d.SetScoreReviewState(t.Context(), dbsqlc.SetScoreReviewStateParams{
+		Date: date, Version: "test", RoundCaps: sql.NullString{String: "[100,null,100]", Valid: true},
+	}))
+	_, handler := newServer(t, d)
+	page := get(t, handler, "/rounds/"+date)
+	require.Equal(t, http.StatusOK, page.Code)
+	require.Contains(t, page.Body.String(), "10/10 · Perfect")
+	require.Contains(t, page.Body.String(), "11/10 · Above maximum")
+	api := get(t, handler, "/api/v1/nights/"+date)
+	require.Equal(t, http.StatusOK, api.Code)
+	require.Contains(t, api.Body.String(), `"scores":{"1":10,"3":11,"4":0}`)
+	require.NoError(t, d.SetReleased(t.Context(), dbsqlc.SetReleasedParams{Date: date}))
+	require.Equal(t, http.StatusNotFound, get(t, handler, "/api/v1/nights/"+date).Code)
+}

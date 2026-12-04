@@ -13,6 +13,11 @@ import (
 //go:embed all:files all:dist
 var fsys embed.FS
 
+// ScoreAPIGuide is also served as plain text for upload clients.
+//
+//go:embed files/score-api.txt
+var ScoreAPIGuide string
+
 // Load reads the embedded files. It fails when dist/ was never built.
 func Load() (*assets.Set, error) {
 	return assets.New(fsys, assets.Config{

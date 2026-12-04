@@ -41,7 +41,12 @@ func MusicPage(site Site, rounds []MusicRound) (*elem.Element, error) {
 
 	if len(rounds) > 1 {
 		older := make([]elem.Node, 0, len(rounds)-1)
+		var lastYear string
 		for _, r := range rounds[1:] {
+			if year := r.Date[:4]; year != lastYear {
+				older = append(older, elem.H3(attrs.Props{attrs.Class: "m-0 border-b border-line py-4 font-display text-lg"}, elem.Text(year)))
+				lastYear = year
+			}
 			older = append(older, musicDetails(r))
 		}
 
@@ -115,7 +120,7 @@ func musicDetails(r MusicRound) elem.Node {
 
 	return elem.Details(attrs.Props{attrs.Class: "border-b border-line"},
 		append([]elem.Node{elem.Summary(attrs.Props{attrs.Class: "box-border flex min-h-11 flex-wrap items-baseline gap-x-6 gap-y-1.5 py-4"},
-			elem.Span(attrs.Props{attrs.Class: "w-[140px] text-muted"}, elem.Text(ShortDate(r.Date)+" "+r.Date[:4])),
+			elem.Span(attrs.Props{attrs.Class: "w-[140px] text-muted"}, elem.Text(ShortDate(r.Date))),
 			elem.Span(attrs.Props{attrs.Class: "flex-1 font-semibold"}, elem.Text(r.Theme)),
 			elem.Span(attrs.Props{attrs.Class: "text-sm font-semibold text-red"}, elem.Text(plural(len(r.Tracks), "song", "songs")+" +")),
 		)}, tail...)...,

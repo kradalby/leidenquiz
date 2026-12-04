@@ -22,13 +22,14 @@ type Venue struct {
 
 // Home is the front page's data.
 type Home struct {
-	Weekday  time.Weekday
-	Venue    Venue
-	Next     quiz.Occurrence
-	HasNext  bool
-	FeeCents int64
-	Arrive   string
-	Season   int
+	Weekday       time.Weekday
+	Venue         Venue
+	Next          quiz.Occurrence
+	HasNext       bool
+	LatestResults string
+	FeeCents      int64
+	Arrive        string
+	Season        int
 	// Top is the season's podium; the front page shows ranks 1 to 3.
 	Top []quiz.Row
 	// Skipped is the first night when it is cancelled, to say so.
@@ -89,6 +90,11 @@ func hero(h Home, day string) elem.Node {
 		attrs.Href:  "/leaderboard",
 		attrs.Class: "rounded-full border-2 border-ink px-5 py-[13px] font-semibold text-ink no-underline hover:text-red",
 	}, elem.Text("Leaderboard")))
+
+	if h.LatestResults != "" {
+		buttons = append(buttons, elem.A(attrs.Props{attrs.Href: "/rounds/" + h.LatestResults},
+			elem.Text("Latest results · "+DayMonth(h.LatestResults))))
+	}
 
 	return elem.Section(attrs.Props{attrs.Class: "mx-auto grid max-w-[1080px] items-center gap-14 px-4 pt-10 pb-16 sm:px-6 sm:pt-16 sm:pb-20 md:grid-cols-2"},
 		elem.Div(attrs.Props{attrs.Class: "flex flex-col gap-6"},
@@ -268,7 +274,7 @@ func seasonTop(h Home) elem.Node {
 			elem.Span(attrs.Props{attrs.Class: "inline-flex size-8 flex-none items-center justify-center rounded-full font-semibold " + badge}, elem.Text(itoa(r.Rank))),
 			elem.Span(attrs.Props{attrs.Class: "min-w-0 flex-1 font-semibold break-words"}, elem.Text(r.Name)),
 			elem.Span(attrs.Props{attrs.Class: "hidden text-[15px] text-muted sm:inline"}, elem.Text(plural(r.Wins, "win", "wins"))),
-			elem.Span(attrs.Props{attrs.Class: "w-16 text-right tabular-nums"}, elem.Text(Points(r.Half))),
+			elem.Span(attrs.Props{attrs.Class: "w-16 text-right tabular-nums"}, elem.Text(Points(r.Tenths))),
 		))
 	}
 

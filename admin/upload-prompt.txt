@@ -1,0 +1,3 @@
+Record the attached quiz results for {quiz date} using the Leidenquiz API guide at {docs URL}. Fetch the night and the team directory first. Read the spreadsheet or quiz JSON and match each source name against canonical names and confirmed aliases. Ask me about uncertain matches, new teams, or conflicting rows before saving.
+
+Preserve each team’s numbered round scores, including explicit zeros and decimals. Leave missing scores blank and use round limits only when the source supplies them. Include the music theme and ordered answer key if supplied. Preview the changes, save the confirmed rows, then reload to verify. Leave publication to me. If you lack API access, give me the JSON to upload in Admin.

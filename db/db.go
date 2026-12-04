@@ -26,6 +26,24 @@ var schemaSQL string
 var schema = &squibble.Schema{
 	Current:      schemaSQL,
 	IgnoreTables: []string{"_litestream_seq", "_litestream_lock"},
+	Updates: []squibble.UpdateRule{{
+		Source: "a9e56419db876e020fa43347802085222ebf265c193620b5c98ad61c24f887e7",
+		Target: "94abedee995b9c61a7c8f4d2407232e90619160d9f92295795aa9b5dd6487365",
+		Apply: squibble.Exec(`
+ALTER TABLE nights ADD COLUMN round_caps TEXT;
+ALTER TABLE results RENAME COLUMN halfpoints TO score_tenths;
+ALTER TABLE results ADD COLUMN players INTEGER CHECK (players > 0);
+ALTER TABLE results ADD COLUMN entry_order INTEGER NOT NULL DEFAULT 0;
+UPDATE results SET score_tenths = score_tenths * 5,
+  rounds = CASE WHEN rounds IS NOT NULL THEN (
+    SELECT json_group_array(value * 5 ORDER BY key) FROM json_each(results.rounds)
+  ) END;
+`),
+	}, {
+		Source: "94abedee995b9c61a7c8f4d2407232e90619160d9f92295795aa9b5dd6487365",
+		Target: "c63316079182e33a5be3cd5a9ebb21725d28ef9836b70fe477685674ac80379c",
+		Apply:  squibble.Exec(`ALTER TABLE settings ADD COLUMN upload_prompt TEXT NOT NULL DEFAULT '';`),
+	}},
 }
 
 // DB is the store.

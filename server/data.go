@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -103,7 +104,7 @@ func publicResults(ctx context.Context, q *dbsqlc.Queries, from, to string) ([]q
 		}
 
 		n := &nights[len(nights)-1]
-		n.Results = append(n.Results, quiz.Result{Date: r.Date, TeamID: r.TeamID, Team: r.TeamName, Half: r.Halfpoints, Big: r.BigTeam != 0})
+		n.Results = append(n.Results, quiz.Result{Date: r.Date, TeamID: r.TeamID, Team: r.TeamName, Tenths: r.ScoreTenths, Big: r.BigTeam != 0})
 	}
 
 	return nights, nil
@@ -142,7 +143,7 @@ func summaries(ctx context.Context, q *dbsqlc.Queries, season int, nights []quiz
 		if id, won := quiz.Winner(night); won {
 			for _, r := range night.Results {
 				if r.TeamID == id {
-					sum.Winner, sum.WinnerHalf = r.Team, r.Half
+					sum.Winner, sum.WinnerTenths = r.Team, r.Tenths
 				}
 			}
 		}
@@ -241,33 +242,37 @@ func roundData(ctx context.Context, q *dbsqlc.Queries, date string) (ui.Round, e
 		return ui.Round{}, fmt.Errorf("night: %w", err)
 	}
 
-	t, _ := time.Parse(time.DateOnly, date)
-
-	nights, err := publicResults(ctx, q, date, t.AddDate(0, 0, 1).Format(time.DateOnly))
+	rows, err := q.ListNightResults(ctx, date)
 	if err != nil {
 		return ui.Round{}, err
 	}
-
+	night := quiz.Night{Date: date, Tiebreak: n.TiebreakTeamID.Int64}
+	for _, row := range rows {
+		night.Results = append(night.Results, quiz.Result{TeamID: row.TeamID, Team: row.TeamName, Tenths: row.ScoreTenths, Big: row.BigTeam != 0})
+	}
 	rd := ui.Round{
 		Date: date, Quizmaster: n.Quizmaster.String,
 		Venue: n.PlayedVenue.String, Room: n.PlayedRoom.String, Start: n.PlayedTime.String,
 	}
-
-	if len(nights) == 1 {
-		night := nights[0]
-		places := quiz.Places(night.Results)
-		winner, won := quiz.Winner(night)
-
-		for _, r := range night.Results {
-			rd.Results = append(rd.Results, ui.Placed{
-				Place: places[r.TeamID], Name: r.Team, Half: r.Half, Big: r.Big, Winner: won && r.TeamID == winner,
-			})
+	if n.RoundCaps.Valid {
+		if err := json.Unmarshal([]byte(n.RoundCaps.String), &rd.Caps); err != nil {
+			return ui.Round{}, fmt.Errorf("decode round limits: %w", err)
 		}
-
-		slices.SortFunc(rd.Results, func(a, b ui.Placed) int {
-			return cmp.Or(cmp.Compare(a.Place, b.Place), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
-		})
 	}
+	places := quiz.Places(night.Results)
+	winner, won := quiz.Winner(night)
+	for i, r := range night.Results {
+		placed := ui.Placed{Place: places[r.TeamID], Name: r.Team, Tenths: r.Tenths, Big: r.Big, Winner: won && r.TeamID == winner}
+		if rounds := rows[i].Rounds; rounds.Valid {
+			if err := json.Unmarshal([]byte(rounds.String), &placed.Scores); err != nil {
+				return ui.Round{}, fmt.Errorf("decode round scores: %w", err)
+			}
+		}
+		rd.Results = append(rd.Results, placed)
+	}
+	slices.SortFunc(rd.Results, func(a, b ui.Placed) int {
+		return cmp.Or(cmp.Compare(a.Place, b.Place), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
+	})
 
 	tracks, err := q.ListTracks(ctx, date)
 	if err != nil {

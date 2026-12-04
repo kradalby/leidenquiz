@@ -10,6 +10,20 @@ import (
 	"database/sql"
 )
 
+const bumpNightVersion = `-- name: BumpNightVersion :exec
+UPDATE nights SET version = ? WHERE date = ?
+`
+
+type BumpNightVersionParams struct {
+	Version string `db:"version"`
+	Date    string `db:"date"`
+}
+
+func (q *Queries) BumpNightVersion(ctx context.Context, arg BumpNightVersionParams) error {
+	_, err := q.db.ExecContext(ctx, bumpNightVersion, arg.Version, arg.Date)
+	return err
+}
+
 const countResults = `-- name: CountResults :one
 SELECT count(*) FROM results WHERE date = ?
 `
@@ -19,6 +33,20 @@ func (q *Queries) CountResults(ctx context.Context, date string) (int64, error) 
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const createAlias = `-- name: CreateAlias :exec
+INSERT INTO team_aliases (spelling, team_id) VALUES (?, ?)
+`
+
+type CreateAliasParams struct {
+	Spelling string `db:"spelling"`
+	TeamID   int64  `db:"team_id"`
+}
+
+func (q *Queries) CreateAlias(ctx context.Context, arg CreateAliasParams) error {
+	_, err := q.db.ExecContext(ctx, createAlias, arg.Spelling, arg.TeamID)
+	return err
 }
 
 const createTeam = `-- name: CreateTeam :one
@@ -37,6 +65,23 @@ func (q *Queries) CreateTeam(ctx context.Context, arg CreateTeamParams) (int64, 
 	return id, err
 }
 
+const deleteAlias = `-- name: DeleteAlias :execrows
+DELETE FROM team_aliases WHERE team_id = ? AND spelling = ?
+`
+
+type DeleteAliasParams struct {
+	TeamID   int64  `db:"team_id"`
+	Spelling string `db:"spelling"`
+}
+
+func (q *Queries) DeleteAlias(ctx context.Context, arg DeleteAliasParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteAlias, arg.TeamID, arg.Spelling)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteNight = `-- name: DeleteNight :exec
 DELETE FROM nights WHERE date = ?
 `
@@ -52,6 +97,34 @@ DELETE FROM results WHERE date = ?
 
 func (q *Queries) DeleteResults(ctx context.Context, date string) error {
 	_, err := q.db.ExecContext(ctx, deleteResults, date)
+	return err
+}
+
+const deleteTeam = `-- name: DeleteTeam :execrows
+DELETE FROM teams WHERE id = ?1 AND NOT EXISTS (
+  SELECT 1 FROM results WHERE team_id = ?1
+)
+`
+
+func (q *Queries) DeleteTeam(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteTeam, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteTeamResult = `-- name: DeleteTeamResult :exec
+DELETE FROM results WHERE date = ? AND team_id = ?
+`
+
+type DeleteTeamResultParams struct {
+	Date   string `db:"date"`
+	TeamID int64  `db:"team_id"`
+}
+
+func (q *Queries) DeleteTeamResult(ctx context.Context, arg DeleteTeamResultParams) error {
+	_, err := q.db.ExecContext(ctx, deleteTeamResult, arg.Date, arg.TeamID)
 	return err
 }
 
@@ -91,26 +164,33 @@ func (q *Queries) GetTeamByKey(ctx context.Context, nameKey string) (Team, error
 }
 
 const insertResult = `-- name: InsertResult :exec
-INSERT INTO results (date, team_id, halfpoints, rounds, big_team, raw_name) VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO results (date, team_id, score_tenths, rounds, big_team, raw_name, players, entry_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (date, team_id) DO UPDATE SET
+  score_tenths = excluded.score_tenths, rounds = excluded.rounds, big_team = excluded.big_team,
+  raw_name = excluded.raw_name, players = excluded.players
 `
 
 type InsertResultParams struct {
-	Date       string         `db:"date"`
-	TeamID     int64          `db:"team_id"`
-	Halfpoints int64          `db:"halfpoints"`
-	Rounds     sql.NullString `db:"rounds"`
-	BigTeam    int64          `db:"big_team"`
-	RawName    string         `db:"raw_name"`
+	Date        string         `db:"date"`
+	TeamID      int64          `db:"team_id"`
+	ScoreTenths int64          `db:"score_tenths"`
+	Rounds      sql.NullString `db:"rounds"`
+	BigTeam     int64          `db:"big_team"`
+	RawName     string         `db:"raw_name"`
+	Players     sql.NullInt64  `db:"players"`
+	EntryOrder  int64          `db:"entry_order"`
 }
 
 func (q *Queries) InsertResult(ctx context.Context, arg InsertResultParams) error {
 	_, err := q.db.ExecContext(ctx, insertResult,
 		arg.Date,
 		arg.TeamID,
-		arg.Halfpoints,
+		arg.ScoreTenths,
 		arg.Rounds,
 		arg.BigTeam,
 		arg.RawName,
+		arg.Players,
+		arg.EntryOrder,
 	)
 	return err
 }
@@ -136,18 +216,48 @@ func (q *Queries) InsertTrack(ctx context.Context, arg InsertTrackParams) error 
 	return err
 }
 
+const listAliases = `-- name: ListAliases :many
+SELECT spelling, team_id FROM team_aliases
+`
+
+func (q *Queries) ListAliases(ctx context.Context) ([]TeamAlias, error) {
+	rows, err := q.db.QueryContext(ctx, listAliases)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TeamAlias
+	for rows.Next() {
+		var i TeamAlias
+		if err := rows.Scan(&i.Spelling, &i.TeamID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNightResults = `-- name: ListNightResults :many
-SELECT r.team_id, t.name AS team_name, r.halfpoints, r.big_team
+SELECT r.team_id, t.name AS team_name, r.score_tenths, r.big_team, r.raw_name, r.rounds, r.players
 FROM results r JOIN teams t ON t.id = r.team_id
 WHERE r.date = ?
-ORDER BY r.halfpoints DESC, t.name
+ORDER BY r.entry_order, r.score_tenths DESC, t.name
 `
 
 type ListNightResultsRow struct {
-	TeamID     int64  `db:"team_id"`
-	TeamName   string `db:"team_name"`
-	Halfpoints int64  `db:"halfpoints"`
-	BigTeam    int64  `db:"big_team"`
+	TeamID      int64          `db:"team_id"`
+	TeamName    string         `db:"team_name"`
+	ScoreTenths int64          `db:"score_tenths"`
+	BigTeam     int64          `db:"big_team"`
+	RawName     string         `db:"raw_name"`
+	Rounds      sql.NullString `db:"rounds"`
+	Players     sql.NullInt64  `db:"players"`
 }
 
 // Every result of one night, published or not, for admin checks.
@@ -163,8 +273,11 @@ func (q *Queries) ListNightResults(ctx context.Context, date string) ([]ListNigh
 		if err := rows.Scan(
 			&i.TeamID,
 			&i.TeamName,
-			&i.Halfpoints,
+			&i.ScoreTenths,
 			&i.BigTeam,
+			&i.RawName,
+			&i.Rounds,
+			&i.Players,
 		); err != nil {
 			return nil, err
 		}
@@ -229,6 +342,51 @@ func (q *Queries) ListNightsBefore(ctx context.Context, arg ListNightsBeforePara
 		return nil, err
 	}
 	return items, nil
+}
+
+const listTeams = `-- name: ListTeams :many
+SELECT id, name, name_key FROM teams ORDER BY name_key
+`
+
+func (q *Queries) ListTeams(ctx context.Context) ([]Team, error) {
+	rows, err := q.db.QueryContext(ctx, listTeams)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Team
+	for rows.Next() {
+		var i Team
+		if err := rows.Scan(&i.ID, &i.Name, &i.NameKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const renameTeam = `-- name: RenameTeam :execrows
+UPDATE teams SET name = ?, name_key = ? WHERE id = ?
+`
+
+type RenameTeamParams struct {
+	Name    string `db:"name"`
+	NameKey string `db:"name_key"`
+	ID      int64  `db:"id"`
+}
+
+func (q *Queries) RenameTeam(ctx context.Context, arg RenameTeamParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, renameTeam, arg.Name, arg.NameKey, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setNightInfo = `-- name: SetNightInfo :exec
@@ -310,6 +468,27 @@ func (q *Queries) SetSchedule(ctx context.Context, arg SetScheduleParams) error 
 	return err
 }
 
+const setScoreReviewState = `-- name: SetScoreReviewState :exec
+UPDATE nights SET version = ?, round_caps = ?, tiebreak_team_id = ? WHERE date = ?
+`
+
+type SetScoreReviewStateParams struct {
+	Version        string         `db:"version"`
+	RoundCaps      sql.NullString `db:"round_caps"`
+	TiebreakTeamID sql.NullInt64  `db:"tiebreak_team_id"`
+	Date           string         `db:"date"`
+}
+
+func (q *Queries) SetScoreReviewState(ctx context.Context, arg SetScoreReviewStateParams) error {
+	_, err := q.db.ExecContext(ctx, setScoreReviewState,
+		arg.Version,
+		arg.RoundCaps,
+		arg.TiebreakTeamID,
+		arg.Date,
+	)
+	return err
+}
+
 const setSeasonNote = `-- name: SetSeasonNote :exec
 INSERT INTO seasons (year, note) VALUES (?, ?) ON CONFLICT (year) DO UPDATE SET note = excluded.note
 `
@@ -335,6 +514,15 @@ type SetTiebreakParams struct {
 
 func (q *Queries) SetTiebreak(ctx context.Context, arg SetTiebreakParams) error {
 	_, err := q.db.ExecContext(ctx, setTiebreak, arg.TiebreakTeamID, arg.Date)
+	return err
+}
+
+const setUploadPrompt = `-- name: SetUploadPrompt :exec
+UPDATE settings SET upload_prompt = ? WHERE id = 1
+`
+
+func (q *Queries) SetUploadPrompt(ctx context.Context, uploadPrompt string) error {
+	_, err := q.db.ExecContext(ctx, setUploadPrompt, uploadPrompt)
 	return err
 }
 
