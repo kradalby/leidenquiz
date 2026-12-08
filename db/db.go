@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/juanfont/headscale/hscontrol/db/sqliteconfig"
@@ -44,6 +45,18 @@ var errPath = errors.New("database path must not contain ? or #")
 func Open(ctx context.Context, path string, seed dbsqlc.SeedSettingsParams) (*DB, error) {
 	if strings.ContainsAny(path, "?#") {
 		return nil, fmt.Errorf("%w: %q", errPath, path)
+	}
+
+	// Litestream runs as another user in the owner's group and writes to these
+	// files. SQLite creates them group read-only under the service's umask, and
+	// -wal and -shm copy the main file's mode, so the main file comes first.
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o660)
+	if err != nil {
+		return nil, fmt.Errorf("create database file: %w", err)
+	}
+
+	if err := file.Close(); err != nil {
+		return nil, fmt.Errorf("create database file: %w", err)
 	}
 
 	uri, err := sqliteconfig.Default(path).ToURL()
