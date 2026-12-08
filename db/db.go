@@ -30,11 +30,11 @@ var schema = &squibble.Schema{
 }
 
 // DefaultPrompt seeds settings.upload_prompt: what a quizmaster pastes into
-// an LLM agent with the night's score file. {base} and {date} are filled in
-// on the admin night page.
+// an LLM agent with the night's score file. {admin}, {base} and {date} are
+// filled in on the admin night page.
 const DefaultPrompt = `You are helping me upload pub quiz scores for the quiz on {date}. The file I attached has every team's score for each round. It can be a qlimaster JSON file, a spreadsheet or a Numbers export. The music round may be in the same sheet or a separate one. Treat it as one of the numbered rounds.
 
-First, read {base}/admin/api with curl. It describes the API and the upload format. Then fetch the known teams from {base}/admin/api/teams. Match each team in my file to a known team. Typos and different capitalisation are the same team: match them yourself, do not ask, and do not add an alias. Add an alias only when a team clearly plays under a changed name, like "Top 9 or nothing" for "Top 10 or nothing". Ask me only when you cannot tell if a name is an existing team or a new one.
+First, read {admin}/admin/api with curl. It describes the API and the upload format. Then fetch the known teams from {admin}/admin/api/teams. Match each team in my file to a known team. Typos and different capitalisation are the same team: match them yourself, do not ask, and do not add an alias. Add an alias only when a team clearly plays under a changed name, like "Top 9 or nothing" for "Top 10 or nothing". Ask me only when you cannot tell if a name is an existing team or a new one.
 
 Take round caps from the file's config or a max row. If none, use 10, or the highest score in that round if higher. Build the upload JSON, then send it with ` + "`" + `?dry_run=1` + "`" + `. Show me a short table: name in my file → team, round scores, total, and anything new or unclear. Upload for real, with the version from the dry run, only after I say yes. If the server says the night changed, dry-run again and show me. Then give me the link to the night's page.`
 
