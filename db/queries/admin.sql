@@ -121,12 +121,6 @@ SELECT a.date FROM results a JOIN results b ON b.date = a.date
 WHERE a.team_id = sqlc.arg(one) AND b.team_id = sqlc.arg(other)
 ORDER BY a.date;
 
--- name: TeamNights :many
--- Every night that names the team, by result or by tie-break.
-SELECT date FROM results WHERE team_id = sqlc.arg(id)
-UNION
-SELECT date FROM nights WHERE tiebreak_team_id = sqlc.arg(id);
-
 -- name: RenewVersions :exec
 -- A team edit can change how any pending upload's names match, so every
 -- night's dry run goes stale; team edits are rare.

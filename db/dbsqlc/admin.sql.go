@@ -634,36 +634,6 @@ func (q *Queries) SharedNights(ctx context.Context, arg SharedNightsParams) ([]s
 	return items, nil
 }
 
-const teamNights = `-- name: TeamNights :many
-SELECT date FROM results WHERE team_id = ?1
-UNION
-SELECT date FROM nights WHERE tiebreak_team_id = ?1
-`
-
-// Every night that names the team, by result or by tie-break.
-func (q *Queries) TeamNights(ctx context.Context, id int64) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, teamNights, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var date string
-		if err := rows.Scan(&date); err != nil {
-			return nil, err
-		}
-		items = append(items, date)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const teamStats = `-- name: TeamStats :many
 SELECT team_id, count(*) AS nights, CAST(max(date) AS TEXT) AS last_played FROM results GROUP BY team_id
 `
