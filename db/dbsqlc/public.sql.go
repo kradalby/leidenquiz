@@ -269,7 +269,7 @@ func (q *Queries) ListReleasedNights(ctx context.Context, arg ListReleasedNights
 }
 
 const listReleasedResults = `-- name: ListReleasedResults :many
-SELECT r.date, r.team_id, t.name AS team_name, r.tenths, r.big_team, n.tiebreak_team_id
+SELECT r.date, r.team_id, t.name AS team_name, r.tenths, r.rounds, r.big_team, n.tiebreak_team_id
 FROM results r
 JOIN nights n ON n.date = r.date
 JOIN teams t ON t.id = r.team_id
@@ -283,15 +283,16 @@ type ListReleasedResultsParams struct {
 }
 
 type ListReleasedResultsRow struct {
-	Date           string        `db:"date"`
-	TeamID         int64         `db:"team_id"`
-	TeamName       string        `db:"team_name"`
-	Tenths         int64         `db:"tenths"`
-	BigTeam        int64         `db:"big_team"`
-	TiebreakTeamID sql.NullInt64 `db:"tiebreak_team_id"`
+	Date           string         `db:"date"`
+	TeamID         int64          `db:"team_id"`
+	TeamName       string         `db:"team_name"`
+	Tenths         int64          `db:"tenths"`
+	Rounds         sql.NullString `db:"rounds"`
+	BigTeam        int64          `db:"big_team"`
+	TiebreakTeamID sql.NullInt64  `db:"tiebreak_team_id"`
 }
 
-// Results of published nights in [from, to), for standings.
+// Results of published nights in [from, to), for standings and round pages.
 func (q *Queries) ListReleasedResults(ctx context.Context, arg ListReleasedResultsParams) ([]ListReleasedResultsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listReleasedResults, arg.FromDate, arg.ToDate)
 	if err != nil {
@@ -306,6 +307,7 @@ func (q *Queries) ListReleasedResults(ctx context.Context, arg ListReleasedResul
 			&i.TeamID,
 			&i.TeamName,
 			&i.Tenths,
+			&i.Rounds,
 			&i.BigTeam,
 			&i.TiebreakTeamID,
 		); err != nil {
