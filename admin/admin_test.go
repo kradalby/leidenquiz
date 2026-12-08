@@ -509,3 +509,64 @@ func TestWritesReachPublicPages(t *testing.T) {
 type muxFunc func(string, http.Handler)
 
 func (f muxFunc) Handle(p string, h http.Handler) { f(p, h) }
+
+func TestScoresFormSaves(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "KWV", Points: 12})
+
+	page := f.get(t, "/admin/nights/2026-11-24").Body.String()
+	require.Contains(t, page, `name="name0" type="text" value="KWV"`, "stored results are prefilled")
+	require.Contains(t, page, `<datalist id="team-names">`)
+
+	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{
+		"version": {"2026-11-24"}, "rows": {"3"}, "rounds": {"2"}, "cap-1": {"10"}, "cap-2": {"12"},
+		"name0": {"Geen Idee"}, "team0": {"new"}, "players0": {"4"}, "r0-1": {"9"}, "r0-2": {"8,5"},
+		"name1": {"KWV"}, "total1": {"17"},
+		"name2": {""}, "r2-1": {"3"},
+	})
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+	require.Equal(t, 1, f.changed)
+
+	rows, err := f.db.ListNightResultsFull(t.Context(), "2026-11-24")
+	require.NoError(t, err)
+	require.Len(t, rows, 2, "a row without a name is skipped")
+	require.Equal(t, "Geen Idee", rows[0].TeamName)
+	require.Equal(t, int64(175), rows[0].Tenths)
+	require.Equal(t, `[90,85]`, rows[0].Rounds.String)
+	require.Equal(t, int64(4), rows[0].Players.Int64)
+	require.Equal(t, int64(170), rows[1].Tenths)
+	require.Equal(t, `[100,120]`, f.night(t, "2026-11-24").RoundCaps.String)
+}
+
+func TestScoresFormProblems(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 60})
+
+	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{
+		"version": {"2026-11-24"}, "rows": {"2"}, "rounds": {"1"},
+		"name0": {"A"}, "r0-1": {"5"},
+		"name1": {"Nobody"}, "r1-1": {"4"},
+	})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "Row 2: No team has this name", "shown beside its row")
+	require.Contains(t, w.Body.String(), `value="Nobody"`, "typed rows stay")
+	require.Zero(t, f.changed)
+
+	rows, err := f.db.ListNightResults(t.Context(), "2026-11-24")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, int64(600), rows[0].Tenths, "nothing stored")
+}
+
+func TestScoresFormStale(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 60})
+
+	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{
+		"version": {"old"}, "rows": {"1"}, "rounds": {"1"}, "name0": {"A"}, "r0-1": {"5"},
+	})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "The night changed; reload")
+	require.Zero(t, f.changed)
+	require.Equal(t, int64(1), count(t, f, "2026-11-24"))
+}

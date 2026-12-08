@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,7 +66,32 @@ type AdminNight struct {
 
 	// Prompt is the upload prompt with this night filled in; empty hides it.
 	Prompt string
+
+	Scores AdminScores
 }
+
+// AdminScores is the scores editor, as stored or as typed.
+type AdminScores struct {
+	Version string
+	// Caps is points per round; its length is the number of rounds shown.
+	Caps  []string
+	Rows  []ScoreRow
+	Teams []TeamChoice
+}
+
+// ScoreRow is one team's line in the scores editor.
+type ScoreRow struct {
+	Name    string
+	Team    string // a team id, "new", or "" to match by name
+	Players string
+	Rounds  []string
+	Total   string
+	// Problems are why a save was refused, shown under the row.
+	Problems []string
+}
+
+// blankRows are offered below the stored ones; saving offers more.
+const blankRows = 3
 
 const inputClass = "min-h-11 w-full min-w-0 rounded-lg border-[1.5px] border-muted bg-white px-3 text-base"
 
@@ -244,6 +270,10 @@ func AdminNightPage(site Site, n AdminNight, flash, problem string) *elem.Elemen
 		))
 	}
 
+	if !n.Future && !n.Cancelled {
+		body = append(body, section("Scores", scoresForms(base, n.Scores)...))
+	}
+
 	if len(n.Tied) > 1 {
 		body = append(body, section("Tie for first", tiebreak(base, n)))
 	}
@@ -320,6 +350,104 @@ func tiebreak(base string, n AdminNight) elem.Node {
 			elem.Select(attrs.Props{attrs.Name: "team", attrs.ID: "team", attrs.Class: inputClass}, opts...)),
 		submit("Save winner"),
 	)
+}
+
+const cellClass = "min-h-11 w-16 rounded-lg border-[1.5px] border-muted bg-white px-2 text-base"
+
+// scoresForms are the round count, which only changes what is shown, and
+// the table that saves the night's scores the way an upload does.
+func scoresForms(base string, s AdminScores) []elem.Node {
+	input := func(name, value, label, class string, extra attrs.Props) elem.Node {
+		p := attrs.Props{attrs.Type: "text", attrs.Name: name, attrs.Value: value, attrs.AriaLabel: label, attrs.Class: class}
+		for k, v := range extra {
+			p[k] = v
+		}
+
+		return elem.Td(attrs.Props{attrs.Class: "p-1"}, elem.Input(p))
+	}
+	number := attrs.Props{"inputmode": "decimal"}
+	th := func(text string) elem.Node {
+		return elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "p-1 font-medium"}, elem.Text(text))
+	}
+
+	cols := 4 + len(s.Caps)
+	head := append(make([]elem.Node, 0, cols), th("Name"), th("Team"), th("Players"))
+	caps := append(make([]elem.Node, 0, cols), elem.Td(attrs.Props{"colspan": "3", attrs.Class: "p-1 text-right"}, elem.Text("Maximum per round")))
+
+	for k, c := range s.Caps {
+		round := strconv.Itoa(k + 1)
+		head = append(head, th(round))
+		caps = append(caps, input("cap-"+round, c, "Round "+round+" maximum", cellClass, attrs.Props{"inputmode": "numeric", attrs.Placeholder: "10"}))
+	}
+
+	head = append(head, th("Total"))
+	rows := []elem.Node{elem.Tr(nil, head...), elem.Tr(nil, caps...)}
+
+	for i, r := range append(slices.Clone(s.Rows), make([]ScoreRow, blankRows)...) {
+		n := strconv.Itoa(i)
+		label := "Row " + strconv.Itoa(i+1)
+
+		opt := func(value, text string) elem.Node {
+			p := attrs.Props{attrs.Value: value}
+			if value == r.Team {
+				p[attrs.Selected] = "true"
+			}
+
+			return elem.Option(p, elem.Text(text))
+		}
+
+		opts := append(make([]elem.Node, 0, 2+len(s.Teams)), opt("", "Match by name"), opt("new", "New team"))
+		for _, t := range s.Teams {
+			opts = append(opts, opt(strconv.FormatInt(t.ID, 10), t.Name))
+		}
+
+		cells := append(make([]elem.Node, 0, cols),
+			input("name"+n, r.Name, label+" name", inputClass+" min-w-40", attrs.Props{attrs.List: "team-names"}),
+			elem.Td(attrs.Props{attrs.Class: "p-1"}, elem.Select(attrs.Props{attrs.Name: "team" + n, attrs.AriaLabel: label + " team", attrs.Class: inputClass + " min-w-40"}, opts...)),
+			input("players"+n, r.Players, label+" players", cellClass, attrs.Props{"inputmode": "numeric"}),
+		)
+
+		for k := range s.Caps {
+			var v string
+			if k < len(r.Rounds) {
+				v = r.Rounds[k]
+			}
+
+			round := strconv.Itoa(k + 1)
+			cells = append(cells, input("r"+n+"-"+round, v, label+" round "+round, cellClass, number))
+		}
+
+		cells = append(cells, input("total"+n, r.Total, label+" total", cellClass, number))
+		rows = append(rows, elem.Tr(nil, cells...))
+
+		if len(r.Problems) > 0 {
+			rows = append(rows, elem.Tr(nil, elem.Td(attrs.Props{"colspan": strconv.Itoa(cols), attrs.Role: "alert", attrs.Class: "p-1 text-red"},
+				elem.Text(label+": "+strings.Join(r.Problems, " ")))))
+		}
+	}
+
+	names := make([]elem.Node, 0, len(s.Teams))
+	for _, t := range s.Teams {
+		names = append(names, elem.Option(attrs.Props{attrs.Value: t.Name}, elem.Text("")))
+	}
+
+	return []elem.Node{
+		elem.Form(attrs.Props{attrs.Method: "get", attrs.Action: base, attrs.Class: "flex flex-wrap items-end gap-3"},
+			field("Rounds", "rounds", strconv.Itoa(len(s.Caps)), attrs.Props{attrs.Type: "number", attrs.Min: strconv.Itoa(len(s.Caps))}),
+			submit("Show rounds"),
+		),
+		form(base+"/scores", "scores",
+			note("Saving replaces the night's scores, checked like an upload. Pick a team when a name is new or spelt differently. "+
+				"Clear a name to remove that team. Give round scores or a total, not both."),
+			hidden("version", s.Version),
+			hidden("rows", strconv.Itoa(len(s.Rows)+blankRows)),
+			hidden("rounds", strconv.Itoa(len(s.Caps))),
+			elem.Div(attrs.Props{attrs.Class: "overflow-x-auto"},
+				elem.Table(attrs.Props{attrs.Class: "text-left text-sm"}, rows...)),
+			elem.Datalist(attrs.Props{attrs.ID: "team-names"}, names...),
+			submit("Save scores"),
+		),
+	}
 }
 
 func musicForm(base string, n AdminNight) elem.Node {
