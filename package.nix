@@ -81,11 +81,12 @@ let
         ./go.mod
         ./go.sum
         (fs.fileFilter (f: f.hasExt "go") ./.)
+        ./admin/api.md
         ./db/schema.sql
         ./static/files
       ];
     };
-    vendorHash = "sha256-QvQ7NCE0dA2I08I65EttEdnokd0kZ+oa6MUsy30Y7zg=";
+    vendorHash = "sha256-IABuAPKWJnYe7SqV3ypoj85G919YErtdN2136xp47qA=";
     env.CGO_ENABLED = "0";
     subPackages = [ "cmd/leidenquiz" ];
     ldflags = [
