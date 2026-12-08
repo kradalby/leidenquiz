@@ -538,6 +538,11 @@ func (a *Admin) nightView(r *http.Request, date string) (ui.AdminNight, error) {
 		v.Scores.Caps = make([]string, defaultRounds)
 	}
 
+	v.Scores.Blank = blankRows
+	if len(v.Scores.Rows) == 0 {
+		v.Scores.Blank = defaultRows
+	}
+
 	return v, err
 }
 
@@ -554,11 +559,16 @@ func (a *Admin) night(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// More rounds only: fewer would hide scores that saving then drops.
+	// More rounds and rows only: fewer would hide scores that saving then
+	// drops.
 	if k, err := strconv.Atoi(r.URL.Query().Get("rounds")); err == nil && k <= maxRounds {
 		for len(v.Scores.Caps) < k {
 			v.Scores.Caps = append(v.Scores.Caps, "")
 		}
+	}
+
+	if k, err := strconv.Atoi(r.URL.Query().Get("rows")); err == nil && k <= maxRows {
+		v.Scores.Blank = max(v.Scores.Blank, k-len(v.Scores.Rows))
 	}
 
 	a.render(w, http.StatusOK, ui.AdminNightPage(a.site, v, flash(r), ""))
@@ -995,6 +1005,10 @@ const (
 	defaultRounds = 8
 	maxRounds     = quiz.MaxRounds
 	maxRows       = 200
+	// blankRows follow a night's stored rows; a night with none gets
+	// defaultRows, enough for a whole quiz typed by hand.
+	blankRows   = 3
+	defaultRows = 30
 )
 
 // storedScores fills the editor with the night's caps and results.
