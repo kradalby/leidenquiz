@@ -74,8 +74,10 @@ type AdminNight struct {
 type AdminScores struct {
 	Version string
 	// Caps is points per round; its length is the number of rounds shown.
-	Caps  []string
-	Rows  []ScoreRow
+	Caps []string
+	Rows []ScoreRow
+	// Blank is how many empty rows follow Rows.
+	Blank int
 	Teams []TeamChoice
 }
 
@@ -89,9 +91,6 @@ type ScoreRow struct {
 	// Problems are why a save was refused, shown under the row.
 	Problems []string
 }
-
-// blankRows are offered below the stored ones; saving offers more.
-const blankRows = 3
 
 const inputClass = "min-h-11 w-full min-w-0 rounded-lg border-[1.5px] border-muted bg-white px-3 text-base"
 
@@ -454,7 +453,7 @@ func scoresForms(base string, s AdminScores) []elem.Node {
 	head = append(head, th("Total"))
 	rows := []elem.Node{elem.Tr(nil, head...), elem.Tr(nil, caps...)}
 
-	for i, r := range append(slices.Clone(s.Rows), make([]ScoreRow, blankRows)...) {
+	for i, r := range append(slices.Clone(s.Rows), make([]ScoreRow, s.Blank)...) {
 		n := strconv.Itoa(i)
 		label := "Row " + strconv.Itoa(i+1)
 
@@ -505,13 +504,14 @@ func scoresForms(base string, s AdminScores) []elem.Node {
 	return []elem.Node{
 		elem.Form(attrs.Props{attrs.Method: "get", attrs.Action: base, attrs.Class: "flex flex-wrap items-end gap-3"},
 			field("Rounds", "rounds", strconv.Itoa(len(s.Caps)), attrs.Props{attrs.Type: "number", attrs.Min: strconv.Itoa(len(s.Caps))}),
-			submit("Show rounds"),
+			field("Rows", "rows", strconv.Itoa(len(s.Rows)+s.Blank), attrs.Props{attrs.Type: "number", attrs.Min: strconv.Itoa(len(s.Rows) + s.Blank)}),
+			submit("Show"),
 		),
 		form(base+"/scores", "scores",
 			note("Saving replaces the night's scores, checked like an upload. Pick a team when a name is new or spelt differently. "+
 				"Clear a name to remove that team. Give round scores or a total, not both."),
 			hidden("version", s.Version),
-			hidden("rows", strconv.Itoa(len(s.Rows)+blankRows)),
+			hidden("rows", strconv.Itoa(len(s.Rows)+s.Blank)),
 			hidden("rounds", strconv.Itoa(len(s.Caps))),
 			elem.Div(attrs.Props{attrs.Class: "overflow-x-auto"},
 				elem.Table(attrs.Props{attrs.Class: "text-left text-sm"}, rows...)),

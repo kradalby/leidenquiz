@@ -544,6 +544,31 @@ func TestScoresFormSaves(t *testing.T) {
 	require.Equal(t, `[100,120]`, f.night(t, "2026-11-24").RoundCaps.String)
 }
 
+func TestScoresFormRows(t *testing.T) {
+	f := newAdmin(t)
+
+	page := f.get(t, "/admin/nights/2026-11-24").Body.String()
+	require.Contains(t, page, `name="name29"`, "an empty night offers a whole quiz of rows")
+	require.NotContains(t, page, `name="name30"`)
+	require.Contains(t, page, `name="rows" type="hidden" value="30"`)
+
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 60})
+	page = f.get(t, "/admin/nights/2026-11-24").Body.String()
+	require.Contains(t, page, `name="name3"`, "a stored night offers a few more")
+	require.NotContains(t, page, `name="name4"`)
+
+	page = f.get(t, "/admin/nights/2026-11-24?rows=40").Body.String()
+	require.Contains(t, page, `name="name39"`)
+	require.NotContains(t, page, `name="name40"`)
+	require.Contains(t, page, `name="rows" type="hidden" value="40"`)
+
+	page = f.get(t, "/admin/nights/2026-11-24?rows=1").Body.String()
+	require.Contains(t, page, `name="name3"`, "fewer rows never hide any")
+
+	page = f.get(t, "/admin/nights/2026-11-24?rows=100000").Body.String()
+	require.NotContains(t, page, `name="name4"`, "bounded")
+}
+
 func TestScoresFormProblems(t *testing.T) {
 	f := newAdmin(t)
 	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 60})
