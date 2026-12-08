@@ -38,7 +38,7 @@ LIMIT ?;
 INSERT INTO teams (name, name_key) VALUES (?, ?) RETURNING id;
 
 -- name: InsertResult :exec
-INSERT INTO results (date, team_id, tenths, rounds, big_team, raw_name) VALUES (?, ?, ?, ?, ?, ?);
+INSERT INTO results (date, team_id, tenths, rounds, players, big_team, raw_name) VALUES (?, ?, ?, ?, ?, ?, ?);
 
 -- name: SetSeasonNote :exec
 INSERT INTO seasons (year, note) VALUES (?, ?) ON CONFLICT (year) DO UPDATE SET note = excluded.note;
@@ -64,3 +64,28 @@ SELECT r.team_id, t.name AS team_name, r.tenths, r.big_team
 FROM results r JOIN teams t ON t.id = r.team_id
 WHERE r.date = ?
 ORDER BY r.tenths DESC, t.name;
+
+-- name: ListNightResultsFull :many
+-- One night's results as stored, for the upload API.
+SELECT r.team_id, t.name AS team_name, r.raw_name, r.tenths, r.rounds, r.players, r.big_team
+FROM results r JOIN teams t ON t.id = r.team_id
+WHERE r.date = ?
+ORDER BY r.tenths DESC, t.name;
+
+-- name: ListTeams :many
+SELECT id, name, name_key FROM teams ORDER BY name;
+
+-- name: ListAliases :many
+SELECT spelling, team_id FROM team_aliases ORDER BY spelling;
+
+-- name: TeamStats :many
+SELECT team_id, count(*) AS nights, CAST(max(date) AS TEXT) AS last_played FROM results GROUP BY team_id;
+
+-- name: InsertAlias :exec
+INSERT OR IGNORE INTO team_aliases (spelling, team_id) VALUES (?, ?);
+
+-- name: SetRoundCaps :exec
+UPDATE nights SET round_caps = ? WHERE date = ?;
+
+-- name: SetVersion :exec
+UPDATE nights SET version = ? WHERE date = ?;
