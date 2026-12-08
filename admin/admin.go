@@ -80,6 +80,10 @@ func (a *Admin) Handler() http.Handler {
 	m.HandleFunc("POST /admin/nights/{date}/tiebreak", a.posted("tiebreak", a.saveTiebreak))
 	m.HandleFunc("POST /admin/nights/{date}/delete-results", a.posted("delete-results", a.deleteResults))
 	m.HandleFunc("POST /admin/nights/{date}/delete", a.posted("delete", a.deleteNight))
+	m.HandleFunc("GET /admin/api", a.apiDocs)
+	m.HandleFunc("GET /admin/api/teams", a.apiTeams)
+	m.HandleFunc("GET /admin/api/nights/{date}", a.apiNight)
+	m.HandleFunc("PUT /admin/api/nights/{date}/results", a.putResults)
 
 	return m
 }
