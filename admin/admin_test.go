@@ -655,6 +655,12 @@ func TestMergeMovesEverything(t *testing.T) {
 	require.NoError(t, f.db.InsertAlias(t.Context(), dbsqlc.InsertAliasParams{Spelling: "beers", TeamID: from}))
 
 	w := f.post(t, teamPath(into, "merge"), "merge", url.Values{"from": {strconv.FormatInt(from, 10)}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code, "needs the box ticked")
+	require.Contains(t, w.Body.String(), "merge Bears into Quizzly Bears", "names what would merge")
+	require.Zero(t, f.changed)
+	require.Equal(t, from, f.night(t, "2026-11-24").TiebreakTeamID.Int64, "nothing moved")
+
+	w = f.post(t, teamPath(into, "merge"), "merge", url.Values{"from": {strconv.FormatInt(from, 10)}, "confirm": {"1"}})
 	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
 	require.Equal(t, 1, f.changed)
 
@@ -666,7 +672,6 @@ func TestMergeMovesEverything(t *testing.T) {
 	n := f.night(t, "2026-11-24")
 	require.Equal(t, into, n.TiebreakTeamID.Int64)
 	require.NotEqual(t, "2026-11-24", n.Version, "a pending dry run goes stale")
-	require.Equal(t, "2026-11-17", f.night(t, "2026-11-17").Version, "untouched nights keep theirs")
 
 	require.Equal(t, map[string]int64{"beers": into, "bears": into}, aliases(t, f))
 
@@ -680,11 +685,34 @@ func TestMergeRefusesSharedNight(t *testing.T) {
 
 	a, b := dbtest.Team(t, f.db, "A"), dbtest.Team(t, f.db, "B")
 
-	w := f.post(t, teamPath(a, "merge"), "merge", url.Values{"from": {strconv.FormatInt(b, 10)}})
+	w := f.post(t, teamPath(a, "merge"), "merge", url.Values{"from": {strconv.FormatInt(b, 10)}, "confirm": {"1"}})
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
 	require.Contains(t, w.Body.String(), "2026-11-24")
 
-	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, teamPath(a, "merge"), "merge", url.Values{"from": {strconv.FormatInt(a, 10)}}).Code, "not into itself")
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, teamPath(a, "merge"), "merge", url.Values{"from": {strconv.FormatInt(a, 10)}, "confirm": {"1"}}).Code, "not into itself")
 	require.Zero(t, f.changed)
 	require.Equal(t, int64(2), count(t, f, "2026-11-24"))
+}
+
+// A dry run approved before a team edit may match its names differently
+// after it, so every team edit stales every night, played by the team or not.
+func TestTeamEditsStaleDryRuns(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-12-01", false, dbtest.Score{Team: "Elsewhere", Points: 50})
+
+	a, b := dbtest.Team(t, f.db, "A"), dbtest.Team(t, f.db, "B")
+	edits := []struct {
+		path, form string
+		v          url.Values
+	}{
+		{teamPath(a, "rename"), "rename", url.Values{"name": {"Aa"}}},
+		{teamPath(a, "alias"), "alias", url.Values{"spelling": {"ay"}}},
+		{teamPath(a, "unalias"), "unalias", url.Values{"spelling": {"ay"}}},
+		{teamPath(a, "merge"), "merge", url.Values{"from": {strconv.FormatInt(b, 10)}, "confirm": {"1"}}},
+	}
+	for _, e := range edits {
+		before := f.night(t, "2026-12-01").Version
+		require.Equal(t, http.StatusSeeOther, f.post(t, e.path, e.form, e.v).Code, e.form)
+		require.NotEqual(t, before, f.night(t, "2026-12-01").Version, e.form)
+	}
 }
