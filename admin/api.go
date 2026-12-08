@@ -274,9 +274,8 @@ type apiTeam struct {
 	LastPlayed string   `json:"last_played"`
 }
 
-func (a *Admin) apiTeams(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
+// listTeams is every team with its aliases and how often it played.
+func (a *Admin) listTeams(ctx context.Context) ([]apiTeam, error) {
 	var out []apiTeam
 
 	err := a.db.Read(ctx, func(q *dbsqlc.Queries) error {
@@ -317,6 +316,12 @@ func (a *Admin) apiTeams(w http.ResponseWriter, r *http.Request) {
 
 		return nil
 	})
+
+	return out, err
+}
+
+func (a *Admin) apiTeams(w http.ResponseWriter, r *http.Request) {
+	out, err := a.listTeams(r.Context())
 	if err != nil {
 		a.fail(w, r, err)
 

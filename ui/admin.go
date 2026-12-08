@@ -124,6 +124,7 @@ func AdminPage(site Site, title, flash, problem string, body ...elem.Node) *elem
 					logo(), elem.Text("Admin")),
 				elem.Nav(attrs.Props{attrs.AriaLabel: "Admin", attrs.Class: "-mx-3 flex flex-wrap text-[15px]"},
 					elem.A(attrs.Props{attrs.Href: "/admin/", attrs.Class: "p-3 text-ink"}, elem.Text("Nights")),
+					elem.A(attrs.Props{attrs.Href: "/admin/teams", attrs.Class: "p-3 text-ink"}, elem.Text("Teams")),
 					elem.A(attrs.Props{attrs.Href: "/admin/settings", attrs.Class: "p-3 text-ink"}, elem.Text("Settings")),
 				),
 			),
@@ -252,6 +253,73 @@ func AdminIndexPage(site Site, coming, recent []AdminNightRow, flash string) *el
 		section("Coming", list(coming)),
 		section("Recent", list(recent)),
 	)
+}
+
+// AdminTeam is a team on the teams page.
+type AdminTeam struct {
+	ID         int64
+	Name       string
+	Aliases    []string
+	Nights     int64
+	LastPlayed string
+}
+
+// AdminTeamsPage renames teams, edits the spellings they answer to, and
+// merges two that are one.
+func AdminTeamsPage(site Site, teams []AdminTeam, flash, problem string) *elem.Element {
+	ids := make([]elem.Node, 0, len(teams))
+	items := make([]elem.Node, 0, len(teams))
+
+	for _, t := range teams {
+		id := strconv.FormatInt(t.ID, 10)
+		base := "/admin/teams/" + id
+		ids = append(ids, elem.Option(attrs.Props{attrs.Value: id}, elem.Text(t.Name)))
+
+		summary := []string{t.Name, "number " + id, plural(int(t.Nights), "night", "nights")}
+		if t.LastPlayed != "" {
+			summary = append(summary, "last "+t.LastPlayed)
+		}
+
+		spellings := make([]elem.Node, 0, len(t.Aliases))
+		for _, s := range t.Aliases {
+			spellings = append(spellings, elem.Li(nil,
+				elem.Form(attrs.Props{attrs.Method: "post", attrs.Action: base + "/unalias", attrs.Class: "flex flex-wrap items-center gap-3"},
+					hidden("form", "unalias"), hidden("spelling", s),
+					elem.Span(nil, elem.Text(s)),
+					elem.Button(attrs.Props{attrs.Type: "submit", attrs.AriaLabel: "Remove " + s, attrs.Class: "min-h-11 px-3 text-ink underline"}, elem.Text("Remove")),
+				)))
+		}
+
+		items = append(items, elem.Details(attrs.Props{attrs.Class: "rounded-2xl border-[1.5px] border-line bg-white p-5"},
+			elem.Summary(attrs.Props{attrs.Class: "min-h-11 cursor-pointer font-semibold"}, elem.Text(strings.Join(summary, " · "))),
+			elem.Div(attrs.Props{attrs.Class: "mt-4 flex flex-col gap-4"},
+				form(base+"/rename", "rename",
+					note("The old name stays as a spelling, so sheets that use it still match."),
+					field("Name", "name", t.Name, attrs.Props{attrs.ID: "name-" + id}),
+					submit("Rename"),
+				),
+				note("Other spellings that are this team. Case does not matter."),
+				elem.Ul(attrs.Props{attrs.Class: "m-0 list-none divide-y divide-line-soft p-0"}, spellings...),
+				form(base+"/alias", "alias",
+					field("New spelling", "spelling", "", attrs.Props{attrs.ID: "spelling-" + id}),
+					submit("Add spelling"),
+				),
+				form(base+"/merge", "merge",
+					note("For two teams that are really one: the other team's scores, spellings and tie-break wins move to "+t.Name+", and it is deleted."),
+					field("Number of the team to merge into this one", "from", "", attrs.Props{attrs.ID: "from-" + id, attrs.List: "team-ids", "inputmode": "numeric"}),
+					submit("Merge"),
+				),
+			),
+		))
+	}
+
+	if len(items) == 0 {
+		items = append(items, elem.P(attrs.Props{attrs.Class: "m-0 text-muted"}, elem.Text("None.")))
+	}
+
+	return AdminPage(site, "Teams", flash, problem,
+		elem.Datalist(attrs.Props{attrs.ID: "team-ids"}, ids...),
+		elem.Div(attrs.Props{attrs.Class: "flex flex-col gap-3"}, items...))
 }
 
 // AdminNightPage edits one night.

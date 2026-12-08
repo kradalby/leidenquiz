@@ -105,7 +105,7 @@ func (f *fixture) night(t *testing.T, date string) dbsqlc.Night {
 func TestPagesAndHeaders(t *testing.T) {
 	f := newAdmin(t)
 
-	for _, target := range []string{"/admin/", "/admin/settings", "/admin/nights/2026-12-01"} {
+	for _, target := range []string{"/admin/", "/admin/settings", "/admin/nights/2026-12-01", "/admin/teams"} {
 		w := f.get(t, target)
 		require.Equal(t, http.StatusOK, w.Code, target)
 		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
@@ -569,4 +569,122 @@ func TestScoresFormStale(t *testing.T) {
 	require.Contains(t, w.Body.String(), "The night changed; reload")
 	require.Zero(t, f.changed)
 	require.Equal(t, int64(1), count(t, f, "2026-11-24"))
+}
+
+func teamPath(id int64, action string) string {
+	return "/admin/teams/" + strconv.FormatInt(id, 10) + "/" + action
+}
+
+// aliases maps each stored spelling to its team.
+func aliases(t *testing.T, f *fixture) map[string]int64 {
+	t.Helper()
+
+	rows, err := f.db.ListAliases(t.Context())
+	require.NoError(t, err)
+
+	out := map[string]int64{}
+	for _, r := range rows {
+		out[r.Spelling] = r.TeamID
+	}
+
+	return out
+}
+
+func TestRenameKeepsAlias(t *testing.T) {
+	f := newAdmin(t)
+	id := dbtest.Team(t, f.db, "Quizzly Bears")
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(id, "rename"), "rename", url.Values{"name": {" Quizzly Bears United "}}).Code)
+	require.Equal(t, 1, f.changed)
+
+	team, err := f.db.GetTeamByKey(t.Context(), "quizzly bears united")
+	require.NoError(t, err)
+	require.Equal(t, id, team.ID)
+	require.Equal(t, "Quizzly Bears United", team.Name)
+	require.Equal(t, map[string]int64{"quizzly bears": id}, aliases(t, f), "the old name still matches")
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(id, "rename"), "rename", url.Values{"name": {"Quizzly Bears"}}).Code)
+	require.Equal(t, map[string]int64{"quizzly bears united": id}, aliases(t, f), "an alias that becomes the name is dropped")
+}
+
+func TestRenameCollision(t *testing.T) {
+	f := newAdmin(t)
+	a := dbtest.Team(t, f.db, "A")
+	b := dbtest.Team(t, f.db, "B")
+	require.NoError(t, f.db.InsertAlias(t.Context(), dbsqlc.InsertAliasParams{Spelling: "bee", TeamID: b}))
+
+	for _, name := range []string{"b", "Bee", " "} {
+		w := f.post(t, teamPath(a, "rename"), "rename", url.Values{"name": {name}})
+		require.Equal(t, http.StatusUnprocessableEntity, w.Code, name)
+		require.Contains(t, w.Body.String(), `role="alert"`)
+	}
+
+	require.Zero(t, f.changed)
+
+	team, err := f.db.GetTeamByKey(t.Context(), "a")
+	require.NoError(t, err)
+	require.Equal(t, a, team.ID)
+}
+
+func TestAliasAddRemove(t *testing.T) {
+	f := newAdmin(t)
+	a := dbtest.Team(t, f.db, "Quizzly Bears")
+	dbtest.Team(t, f.db, "Other")
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(a, "alias"), "alias", url.Values{"spelling": {"QUIZZLY  BEARS"}}).Code)
+	require.Equal(t, map[string]int64{"quizzly  bears": a}, aliases(t, f))
+	require.Contains(t, f.get(t, "/admin/teams").Body.String(), "quizzly  bears")
+
+	for _, s := range []string{"quizzly bears", "Other", ""} {
+		require.Equal(t, http.StatusUnprocessableEntity, f.post(t, teamPath(a, "alias"), "alias", url.Values{"spelling": {s}}).Code, s)
+	}
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(a, "unalias"), "unalias", url.Values{"spelling": {"quizzly  bears"}}).Code)
+	require.Empty(t, aliases(t, f))
+	require.Equal(t, 2, f.changed)
+}
+
+func TestMergeMovesEverything(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "Bears", Points: 70}, dbtest.Score{Team: "C", Points: 70})
+	dbtest.Night(t, f.db, "2026-11-17", false, dbtest.Score{Team: "Quizzly Bears", Points: 50})
+
+	from := dbtest.Team(t, f.db, "Bears")
+	into := dbtest.Team(t, f.db, "Quizzly Bears")
+	require.NoError(t, f.db.SetTiebreak(t.Context(), dbsqlc.SetTiebreakParams{Date: "2026-11-24", TiebreakTeamID: sql.NullInt64{Int64: from, Valid: true}}))
+	require.NoError(t, f.db.InsertAlias(t.Context(), dbsqlc.InsertAliasParams{Spelling: "beers", TeamID: from}))
+
+	w := f.post(t, teamPath(into, "merge"), "merge", url.Values{"from": {strconv.FormatInt(from, 10)}})
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+	require.Equal(t, 1, f.changed)
+
+	rows, err := f.db.ListNightResults(t.Context(), "2026-11-24")
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.Contains(t, []int64{rows[0].TeamID, rows[1].TeamID}, into)
+
+	n := f.night(t, "2026-11-24")
+	require.Equal(t, into, n.TiebreakTeamID.Int64)
+	require.NotEqual(t, "2026-11-24", n.Version, "a pending dry run goes stale")
+	require.Equal(t, "2026-11-17", f.night(t, "2026-11-17").Version, "untouched nights keep theirs")
+
+	require.Equal(t, map[string]int64{"beers": into, "bears": into}, aliases(t, f))
+
+	_, err = f.db.GetTeamByKey(t.Context(), "bears")
+	require.ErrorIs(t, err, sql.ErrNoRows)
+}
+
+func TestMergeRefusesSharedNight(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 70}, dbtest.Score{Team: "B", Points: 60})
+
+	a, b := dbtest.Team(t, f.db, "A"), dbtest.Team(t, f.db, "B")
+
+	w := f.post(t, teamPath(a, "merge"), "merge", url.Values{"from": {strconv.FormatInt(b, 10)}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "2026-11-24")
+
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, teamPath(a, "merge"), "merge", url.Values{"from": {strconv.FormatInt(a, 10)}}).Code, "not into itself")
+	require.Zero(t, f.changed)
+	require.Equal(t, int64(2), count(t, f, "2026-11-24"))
 }
