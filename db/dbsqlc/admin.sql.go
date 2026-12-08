@@ -10,20 +10,6 @@ import (
 	"database/sql"
 )
 
-const clearTiebreakTeam = `-- name: ClearTiebreakTeam :exec
-UPDATE nights SET tiebreak_team_id = ?1 WHERE tiebreak_team_id = ?2
-`
-
-type ClearTiebreakTeamParams struct {
-	Into sql.NullInt64 `db:"into"`
-	From sql.NullInt64 `db:"from"`
-}
-
-func (q *Queries) ClearTiebreakTeam(ctx context.Context, arg ClearTiebreakTeamParams) error {
-	_, err := q.db.ExecContext(ctx, clearTiebreakTeam, arg.Into, arg.From)
-	return err
-}
-
 const countResults = `-- name: CountResults :one
 SELECT count(*) FROM results WHERE date = ?
 `
