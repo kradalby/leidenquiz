@@ -13,10 +13,10 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// Key is the form team names are matched on: trimmed, case-folded, NFC.
-// Inner spaces stay, so "Dark  Horse" is not "Dark Horse".
+// Key is the form team names are matched on: whitespace runs collapsed to
+// one space and trimmed, then case-folded, then NFC.
 func Key(name string) string {
-	return norm.NFC.String(cases.Fold().String(strings.TrimSpace(name)))
+	return norm.NFC.String(cases.Fold().String(strings.Join(strings.Fields(name), " ")))
 }
 
 // Config is qlimaster's quiz config.

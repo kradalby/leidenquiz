@@ -18,7 +18,8 @@ CREATE TABLE teams (
   -- review cannot land on a different team.
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
-  -- cases.Fold(norm.NFC(trim(name))): two teams never differ only by case.
+  -- quiz.Key: whitespace collapsed and trimmed, then cases.Fold, then NFC.
+  -- Two teams never differ only by case or spacing.
   name_key TEXT NOT NULL UNIQUE
 ) STRICT;
 
@@ -47,7 +48,8 @@ CREATE TABLE nights (
 ) STRICT;
 
 CREATE TABLE team_aliases (
-  -- cases.Fold(norm.NFC(trim(raw))): exact spellings only, never fuzzy.
+  -- quiz.Key of the raw name, as name_key: exact spellings only, never
+  -- fuzzy.
   spelling TEXT PRIMARY KEY NOT NULL,
   team_id INTEGER NOT NULL REFERENCES teams (id) ON DELETE CASCADE
 ) STRICT;

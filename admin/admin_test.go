@@ -735,15 +735,15 @@ func TestAliasAddRemove(t *testing.T) {
 	a := dbtest.Team(t, f.db, "Quizzly Bears")
 	dbtest.Team(t, f.db, "Other")
 
-	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(a, "alias"), "alias", url.Values{"spelling": {"QUIZZLY  BEARS"}}).Code)
-	require.Equal(t, map[string]int64{"quizzly  bears": a}, aliases(t, f))
-	require.Contains(t, f.get(t, "/admin/teams").Body.String(), "quizzly  bears")
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(a, "alias"), "alias", url.Values{"spelling": {"QUIZZLY  BARES"}}).Code)
+	require.Equal(t, map[string]int64{"quizzly bares": a}, aliases(t, f))
+	require.Contains(t, f.get(t, "/admin/teams").Body.String(), "quizzly bares")
 
-	for _, s := range []string{"quizzly bears", "Other", ""} {
+	for _, s := range []string{"quizzly  bears", "Other", ""} {
 		require.Equal(t, http.StatusUnprocessableEntity, f.post(t, teamPath(a, "alias"), "alias", url.Values{"spelling": {s}}).Code, s)
 	}
 
-	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(a, "unalias"), "unalias", url.Values{"spelling": {"quizzly  bears"}}).Code)
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(a, "unalias"), "unalias", url.Values{"spelling": {"quizzly bares"}}).Code)
 	require.Empty(t, aliases(t, f))
 	require.Equal(t, 2, f.changed)
 }
