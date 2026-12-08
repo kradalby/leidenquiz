@@ -219,14 +219,20 @@ func TestNightShowsPrompt(t *testing.T) {
 
 	body := f.get(t, "/admin/nights/2026-11-24").Body.String()
 	require.Contains(t, body, `<textarea`)
-	require.Contains(t, body, "https://quiz.example/admin/api")
+	require.Contains(t, body, "http://127.0.0.1:56670/admin/api")
+	require.NotContains(t, body, "https://quiz.example/admin")
 	require.Contains(t, body, "the quiz on 2026-11-24")
-	require.NotContains(t, body, "{base}")
+	require.NotContains(t, body, "{admin}")
 	require.NotContains(t, body, "{date}")
 	require.Contains(t, body, `data-copy="prompt"`)
 	require.Contains(t, body, `/static/copy.`)
 
 	v := validSettings()
+	v.Set("upload_prompt", "{admin}/admin/api then {base}/rounds/{date}")
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/settings", "settings", v).Code)
+	require.Contains(t, f.get(t, "/admin/nights/2026-11-24").Body.String(),
+		"http://127.0.0.1:56670/admin/api then https://quiz.example/rounds/2026-11-24")
+
 	v.Set("upload_prompt", "")
 	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/settings", "settings", v).Code)
 	require.NotContains(t, f.get(t, "/admin/nights/2026-11-24").Body.String(), `data-copy`, "no prompt, no box")

@@ -1,15 +1,15 @@
 # Quiz score upload API
 
 Upload one quiz night's scores, per team and per round. Everything is JSON
-under `{base}/admin/api/` and only reachable on the tailnet.
+under `{admin}/admin/api/` and only reachable on the tailnet.
 
 ## Flow
 
-1. Read this page: `curl -s {base}/admin/api`.
-2. Fetch the known teams: `curl -s {base}/admin/api/teams`.
+1. Read this page: `curl -s {admin}/admin/api`.
+2. Fetch the known teams: `curl -s {admin}/admin/api/teams`.
 3. Match every team in the file to a known team (see "Matching policy") and
    build the upload body.
-4. Dry run: `PUT {base}/admin/api/nights/{date}/results?dry_run=1`. Nothing
+4. Dry run: `PUT {admin}/admin/api/nights/{date}/results?dry_run=1`. Nothing
    is saved. The response has the night's current `version`.
 5. Show the user a short table: name in the file → team, round scores,
    total, and anything new or unclear.
@@ -181,13 +181,13 @@ On any 422 nothing is saved.
 ## curl
 
 ```sh
-curl -s {base}/admin/api/teams
-curl -s {base}/admin/api/nights/2026-06-09
+curl -s {admin}/admin/api/teams
+curl -s {admin}/admin/api/nights/2026-06-09
 
 curl -s -X PUT -H 'Content-Type: application/json' \
-  --data @upload.json '{base}/admin/api/nights/2026-06-09/results?dry_run=1'
+  --data @upload.json '{admin}/admin/api/nights/2026-06-09/results?dry_run=1'
 
 # after the user says yes, with "version" from the dry run in upload.json
 curl -s -X PUT -H 'Content-Type: application/json' \
-  --data @upload.json {base}/admin/api/nights/2026-06-09/results
+  --data @upload.json {admin}/admin/api/nights/2026-06-09/results
 ```

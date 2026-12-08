@@ -65,9 +65,14 @@ func TestAPIDocs(t *testing.T) {
 	w := f.get(t, "/admin/api")
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Equal(t, "text/markdown; charset=utf-8", w.Header().Get("Content-Type"))
-	require.Contains(t, w.Body.String(), "https://quiz.example/admin/api/teams")
+	// Admin is on the tailnet listener only: its links name the host the
+	// request reached, the public site only its own pages.
+	require.Contains(t, w.Body.String(), "http://127.0.0.1:56670/admin/api/teams")
+	require.NotContains(t, w.Body.String(), "https://quiz.example/admin")
+	require.Contains(t, w.Body.String(), "https://quiz.example/rounds/{date}")
 	require.Contains(t, w.Body.String(), "dry_run=1")
 	require.NotContains(t, w.Body.String(), "{base}")
+	require.NotContains(t, w.Body.String(), "{admin}")
 }
 
 func TestAPITeams(t *testing.T) {

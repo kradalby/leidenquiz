@@ -207,7 +207,7 @@ func AdminSettingsPage(site Site, s AdminSettings, flash, problem string) *elem.
 			elem.Label(attrs.Props{attrs.For: "upload_prompt", attrs.Class: "flex min-w-0 flex-col gap-1 text-sm font-medium"},
 				elem.Text("Upload prompt"),
 				elem.Textarea(attrs.Props{attrs.Name: "upload_prompt", attrs.ID: "upload_prompt", attrs.Rows: "12", attrs.Class: textareaClass}, elem.Text(s.Prompt))),
-			note("Shown on each night's page to paste into an LLM agent with the score file. {base} becomes the site address, {date} the night's date."),
+			note("Shown on each night's page to paste into an LLM agent with the score file. {admin} becomes the admin address, {base} the public site address, {date} the night's date."),
 			submit("Save settings"),
 		),
 	)

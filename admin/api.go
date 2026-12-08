@@ -261,9 +261,20 @@ func apiError(w http.ResponseWriter, status int, code string) {
 	writeJSON(w, status, map[string]string{"error": code})
 }
 
-func (a *Admin) apiDocs(w http.ResponseWriter, _ *http.Request) {
+func (a *Admin) apiDocs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-	_, _ = w.Write([]byte(strings.ReplaceAll(apiDocs, "{base}", a.site.BaseURL)))
+	_, _ = w.Write([]byte(strings.NewReplacer("{admin}", adminOrigin(r), "{base}", a.site.BaseURL).Replace(apiDocs)))
+}
+
+// adminOrigin is where this request reached the admin. Admin is served on
+// the tailnet only, never at the public BaseURL, and the tailnet host check
+// already pins Host to this node's own name.
+func adminOrigin(r *http.Request) string {
+	if r.TLS != nil {
+		return "https://" + r.Host
+	}
+
+	return "http://" + r.Host
 }
 
 type apiTeam struct {

@@ -457,8 +457,10 @@ func (a *Admin) date(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return t.Format(time.DateOnly), true
 }
 
-func (a *Admin) nightView(ctx context.Context, date string) (ui.AdminNight, error) {
+func (a *Admin) nightView(r *http.Request, date string) (ui.AdminNight, error) {
 	var v ui.AdminNight
+
+	ctx := r.Context()
 
 	err := a.db.Read(ctx, func(q *dbsqlc.Queries) error {
 		st, err := q.GetSettings(ctx)
@@ -468,7 +470,7 @@ func (a *Admin) nightView(ctx context.Context, date string) (ui.AdminNight, erro
 
 		today := quiz.Today(a.now())
 		v = ui.AdminNight{Date: date, Today: date == today, Future: date > today, Defaults: st.StartTime + ", " + st.DefaultRoom}
-		v.Prompt = strings.NewReplacer("{base}", a.site.BaseURL, "{date}", date).Replace(st.UploadPrompt)
+		v.Prompt = strings.NewReplacer("{admin}", adminOrigin(r), "{base}", a.site.BaseURL, "{date}", date).Replace(st.UploadPrompt)
 
 		teams, err := q.ListTeams(ctx)
 		if err != nil {
@@ -545,7 +547,7 @@ func (a *Admin) night(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	v, err := a.nightView(r.Context(), date)
+	v, err := a.nightView(r, date)
 	if err != nil {
 		a.fail(w, r, err)
 
@@ -643,7 +645,7 @@ func (a *Admin) writeNight(w http.ResponseWriter, r *http.Request, create bool, 
 
 	var bad inputError
 	if errors.As(err, &bad) {
-		v, verr := a.nightView(ctx, date)
+		v, verr := a.nightView(r, date)
 		if verr != nil {
 			a.fail(w, r, verr)
 
@@ -962,7 +964,7 @@ func (a *Admin) deleteNight(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := confirmed(r, "confirm-night"); err != nil {
-		v, verr := a.nightView(r.Context(), date)
+		v, verr := a.nightView(r, date)
 		if verr != nil {
 			a.fail(w, r, verr)
 
@@ -1094,7 +1096,7 @@ func (a *Admin) saveScores(w http.ResponseWriter, r *http.Request) {
 // refuseScores shows the page again with what was typed, each problem
 // beside its row and the rest in msg.
 func (a *Admin) refuseScores(w http.ResponseWriter, r *http.Request, date, msg string, problems []quiz.Problem) {
-	v, err := a.nightView(r.Context(), date)
+	v, err := a.nightView(r, date)
 	if err != nil {
 		a.fail(w, r, err)
 
