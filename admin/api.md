@@ -98,7 +98,11 @@ Other rules:
   the night.
 - Published night: the stored tiebreak stays only if that team still ties
   for first. A tie for first with no valid tiebreak → `tiebreak_needed`;
-  ask the user who won and send `"tiebreak_team_id"`.
+  ask the user who won and send `"tiebreak_team_id"`. A brand-new team has
+  no id until saved, so a tie for first with one on a published night needs
+  two uploads: ask the user to unpublish the night, upload, then upload
+  again with that row's `match.team_id` and `tiebreak_team_id` set to the
+  new id from the response, and ask the user to publish.
 
 ## Matching policy
 
@@ -154,7 +158,8 @@ Dry run and real upload answer the same shape:
 }
 ```
 
-`how` is `name`, `alias`, `match` or `new`; `team_id` 0 means a new team.
+`how` is `name`, `alias`, `match` or `new`. A new team's `team_id` is 0 in a
+dry run and its new id once saved.
 `row` in an error is 1-based; 0 means the whole upload.
 
 ## Codes
