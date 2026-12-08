@@ -212,7 +212,7 @@ func TestPlanCaps(t *testing.T) {
 
 func TestPlanPlayers(t *testing.T) {
 	tests := []struct {
-		players json.Number
+		players Players
 		big     bool
 		bad     bool
 	}{
@@ -244,10 +244,13 @@ func TestPlanEmpty(t *testing.T) {
 	require.Equal(t, []Problem{{Row: 1, Code: "empty_name", Name: "  "}}, problems)
 }
 
+// qlimaster writes "" for an unknown headcount; a bad one is Plan's to report.
 func TestUploadPlayersJSON(t *testing.T) {
-	for _, in := range []string{`{"players":"4"}`, `{"players":4}`} {
+	for in, want := range map[string]Players{
+		`{"players":"4"}`: "4", `{"players":4}`: "4", `{"players":""}`: "", `{"players":null}`: "", `{"players":"four"}`: "four",
+	} {
 		var team UploadTeam
 		require.NoError(t, json.Unmarshal([]byte(in), &team), in)
-		require.Equal(t, json.Number("4"), team.Players, in)
+		require.Equal(t, want, team.Players, in)
 	}
 }
