@@ -113,6 +113,7 @@ var seed = dbsqlc.SeedSettingsParams{
 	MapUrl:       "https://www.google.com/maps/search/?api=1&query=Grand+Caf%C3%A9+De+Burcht%2C+Burgsteeg+14%2C+Leiden",
 	BookingUrl:   "",
 	DefaultRoom:  "upstairs, in the Grand Café",
+	UploadPrompt: db.DefaultPrompt,
 }
 
 // origin parses an origin and rebuilds it from its scheme and host, so

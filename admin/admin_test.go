@@ -194,19 +194,58 @@ func TestSaveSettings(t *testing.T) {
 	require.Empty(t, st.BookingUrl)
 }
 
+func TestSavePrompt(t *testing.T) {
+	tests := map[string]struct{ typed, stored string }{
+		"multiline": {"Read {base}/admin/api.\r\n\r\nScores for {date}.", "Read {base}/admin/api.\n\nScores for {date}."},
+		"empty":     {"", ""},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := newAdmin(t)
+			v := validSettings()
+			v.Set("upload_prompt", tt.typed)
+
+			require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/settings", "settings", v).Code)
+
+			st, err := f.db.GetSettings(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, tt.stored, st.UploadPrompt)
+		})
+	}
+}
+
+func TestNightShowsPrompt(t *testing.T) {
+	f := newAdmin(t)
+
+	body := f.get(t, "/admin/nights/2026-11-24").Body.String()
+	require.Contains(t, body, `<textarea`)
+	require.Contains(t, body, "https://quiz.example/admin/api")
+	require.Contains(t, body, "the quiz on 2026-11-24")
+	require.NotContains(t, body, "{base}")
+	require.NotContains(t, body, "{date}")
+	require.Contains(t, body, `data-copy="prompt"`)
+	require.Contains(t, body, `/static/copy.`)
+
+	v := validSettings()
+	v.Set("upload_prompt", "")
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/settings", "settings", v).Code)
+	require.NotContains(t, f.get(t, "/admin/nights/2026-11-24").Body.String(), `data-copy`, "no prompt, no box")
+}
+
 func TestSettingsRefusesBadInput(t *testing.T) {
 	tests := map[string]func(url.Values){
-		"script link":    func(v url.Values) { v.Set("booking", "javascript:alert(1)") },
-		"relative map":   func(v url.Values) { v.Set("map", "/maps") },
-		"no host":        func(v url.Values) { v.Set("map", "https://:443/x") },
-		"userinfo":       func(v url.Values) { v.Set("booking", "https://me:pw@book.example") },
-		"bidi in link":   func(v url.Values) { v.Set("booking", "https://book.example/"+string(rune(0x202e))) },
-		"control in arr": func(v url.Values) { v.Set("arrive", "Come\x07 early") },
-		"bad time":       func(v url.Values) { v.Set("start", "8pm") },
-		"bad price":      func(v url.Values) { v.Set("fee", "free") },
-		"no venue":       func(v url.Values) { v.Set("venue", " ") },
-		"day 7":          func(v url.Values) { v.Set("weekday", "7") },
-		"long note":      func(v url.Values) { v.Set("arrive", strings.Repeat("x", maxText+1)) },
+		"script link":       func(v url.Values) { v.Set("booking", "javascript:alert(1)") },
+		"relative map":      func(v url.Values) { v.Set("map", "/maps") },
+		"no host":           func(v url.Values) { v.Set("map", "https://:443/x") },
+		"userinfo":          func(v url.Values) { v.Set("booking", "https://me:pw@book.example") },
+		"bidi in link":      func(v url.Values) { v.Set("booking", "https://book.example/"+string(rune(0x202e))) },
+		"control in arr":    func(v url.Values) { v.Set("arrive", "Come\x07 early") },
+		"bad time":          func(v url.Values) { v.Set("start", "8pm") },
+		"bad price":         func(v url.Values) { v.Set("fee", "free") },
+		"no venue":          func(v url.Values) { v.Set("venue", " ") },
+		"day 7":             func(v url.Values) { v.Set("weekday", "7") },
+		"long note":         func(v url.Values) { v.Set("arrive", strings.Repeat("x", maxText+1)) },
+		"control in prompt": func(v url.Values) { v.Set("upload_prompt", "Go\x07") },
 	}
 	for name, change := range tests {
 		t.Run(name, func(t *testing.T) {

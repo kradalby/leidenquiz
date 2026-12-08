@@ -340,7 +340,7 @@ func settingsView(st dbsqlc.Setting) ui.AdminSettings {
 	return ui.AdminSettings{
 		Weekday: int(st.Weekday), Start: st.StartTime, Fee: fmt.Sprintf("%d.%02d", st.FeeCents/100, st.FeeCents%100),
 		Arrive: st.ArriveNote, VenueName: st.VenueName, Address: st.VenueAddress, MapURL: st.MapUrl,
-		BookingURL: st.BookingUrl, DefaultRoom: st.DefaultRoom,
+		BookingURL: st.BookingUrl, DefaultRoom: st.DefaultRoom, Prompt: st.UploadPrompt,
 	}
 }
 
@@ -364,6 +364,7 @@ func (a *Admin) saveSettings(w http.ResponseWriter, r *http.Request) {
 		v := ui.AdminSettings{
 			Start: f.Get("start"), Fee: f.Get("fee"), Arrive: f.Get("arrive"), VenueName: f.Get("venue"),
 			Address: f.Get("address"), MapURL: f.Get("map"), BookingURL: f.Get("booking"), DefaultRoom: f.Get("room"),
+			Prompt: f.Get("upload_prompt"),
 		}
 		v.Weekday, _ = strconv.Atoi(f.Get("weekday"))
 		a.render(w, http.StatusUnprocessableEntity, ui.AdminSettingsPage(a.site, v, "", string(bad)))
@@ -407,6 +408,7 @@ func parseSettings(r *http.Request) (dbsqlc.UpdateSettingsParams, error) {
 		func() (err error) { p.DefaultRoom, err = text(r, "room", "Default room", true); return err },
 		func() (err error) { p.MapUrl, err = link(r, "map", "Map link"); return err },
 		func() (err error) { p.BookingUrl, err = link(r, "booking", "Booking link"); return err },
+		func() (err error) { p.UploadPrompt, err = prompt(r); return err },
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {
@@ -415,6 +417,24 @@ func parseSettings(r *http.Request) (dbsqlc.UpdateSettingsParams, error) {
 	}
 
 	return p, nil
+}
+
+// maxPrompt bounds the upload prompt, which is longer than other free text.
+const maxPrompt = 4000
+
+// prompt is multiline text: the only control characters kept are newlines
+// and tabs, and a browser's CRLF becomes LF.
+func prompt(r *http.Request) (string, error) {
+	v := strings.TrimSpace(strings.ReplaceAll(r.PostForm.Get("upload_prompt"), "\r\n", "\n"))
+
+	switch {
+	case !utf8.ValidString(v) || strings.ContainsFunc(v, func(c rune) bool { return unicode.IsControl(c) && c != '\n' && c != '\t' }):
+		return "", inputError("Upload prompt has characters that cannot be shown.")
+	case utf8.RuneCountInString(v) > maxPrompt:
+		return "", inputError(fmt.Sprintf("Upload prompt is longer than %d characters.", maxPrompt))
+	}
+
+	return v, nil
 }
 
 // --- nights ---
@@ -441,6 +461,7 @@ func (a *Admin) nightView(ctx context.Context, date string) (ui.AdminNight, erro
 
 		today := quiz.Today(a.now())
 		v = ui.AdminNight{Date: date, Today: date == today, Future: date > today, Defaults: st.StartTime + ", " + st.DefaultRoom}
+		v.Prompt = strings.NewReplacer("{base}", a.site.BaseURL, "{date}", date).Replace(st.UploadPrompt)
 
 		n, err := q.GetNight(ctx, date)
 		if errors.Is(err, sql.ErrNoRows) {
