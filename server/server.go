@@ -269,6 +269,10 @@ func (s *Server) buildHome(ctx context.Context, q *dbsqlc.Queries) (*elem.Elemen
 		Season:   season,
 		Top:      quiz.Podium(quiz.Standings(nights, false)),
 	}
+	if len(nights) > 0 {
+		h.Latest = nights[len(nights)-1].Date
+	}
+
 	if first[0].Cancelled {
 		h.Skipped = &first[0]
 	}

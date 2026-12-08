@@ -3,6 +3,7 @@ package dbtest
 
 import (
 	"database/sql"
+	"encoding/json"
 	"math"
 	"path/filepath"
 	"strings"
@@ -44,6 +45,8 @@ type Score struct {
 	Team   string
 	Points float64
 	Big    bool
+	// Rounds is points per round; nil stores a totals-only row.
+	Rounds []float64
 }
 
 // Night stores a night with scores, creating teams by name as needed.
@@ -65,8 +68,21 @@ func Night(tb testing.TB, d *db.DB, date string, released bool, scores ...Score)
 			big = 1
 		}
 
+		var rounds sql.NullString
+		if s.Rounds != nil {
+			ts := make([]int64, len(s.Rounds))
+			for i, p := range s.Rounds {
+				ts[i] = int64(math.Round(p * 10))
+			}
+
+			b, err := json.Marshal(ts)
+			require.NoError(tb, err)
+
+			rounds = sql.NullString{String: string(b), Valid: true}
+		}
+
 		require.NoError(tb, d.InsertResult(ctx, dbsqlc.InsertResultParams{
-			Date: date, TeamID: id, Tenths: int64(math.Round(s.Points * 10)), Rounds: sql.NullString{}, BigTeam: big, RawName: s.Team,
+			Date: date, TeamID: id, Tenths: int64(math.Round(s.Points * 10)), Rounds: rounds, BigTeam: big, RawName: s.Team,
 		}))
 	}
 }
