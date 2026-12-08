@@ -1,0 +1,265 @@
+package quiz
+
+import (
+	"cmp"
+	"encoding/json"
+	"maps"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
+)
+
+// Key is the form team names are matched on: trimmed, case-folded, NFC.
+// Inner spaces stay, so "Dark  Horse" is not "Dark Horse".
+func Key(name string) string {
+	return norm.NFC.String(cases.Fold().String(strings.TrimSpace(name)))
+}
+
+// Config is qlimaster's quiz config.
+type Config struct {
+	Rounds            int            `json:"rounds"`
+	QuestionsPerRound int            `json:"questions_per_round"`
+	MaxPoints         int            `json:"max_points"`
+	RoundMaxPoints    map[string]int `json:"round_max_points"`
+}
+
+// Match is the uploader's decision for a name that is not a known key.
+type Match struct {
+	TeamID   int64 `json:"team_id"`
+	Remember bool  `json:"remember"`
+	New      bool  `json:"new"`
+}
+
+// UploadTeam is one qlimaster team row, plus an optional match.
+type UploadTeam struct {
+	Name    string             `json:"name"`
+	Players json.Number        `json:"players"` // qlimaster sends "4"; accept 4 too
+	Scores  map[string]float64 `json:"scores"`
+	Total   *float64           `json:"total"`
+	Match   *Match             `json:"match"`
+}
+
+// Upload is one night of scores as sent.
+type Upload struct {
+	Version  string       `json:"version"`
+	Config   *Config      `json:"config"`
+	Teams    []UploadTeam `json:"teams"`
+	Tiebreak int64        `json:"tiebreak_team_id"`
+}
+
+// KnownTeam is a stored team and every key it answers to: its name key and
+// its aliases.
+type KnownTeam struct {
+	ID   int64
+	Name string
+	Keys []string
+}
+
+// Line is one upload row resolved to a team, with its scores in tenths.
+type Line struct {
+	Name   string  `json:"name"`    // as sent
+	TeamID int64   `json:"team_id"` // 0 = new
+	Team   string  `json:"team"`    // canonical
+	How    string  `json:"how"`     // "name" | "alias" | "match" | "new"
+	Tenths int64   `json:"-"`
+	Total  float64 `json:"total"`
+	// Rounds is tenths per round, nil = unrecorded; a nil slice is a
+	// totals-only row.
+	Rounds   []*int64 `json:"-"`
+	Players  *int64   `json:"players"`
+	Big      bool     `json:"big_team"`
+	Perfect  []int    `json:"perfect_rounds"` // 1-based
+	Remember bool     `json:"-"`
+}
+
+// Problem is why an upload is refused.
+type Problem struct {
+	Row   int    `json:"row"` // 1-based; 0 = whole upload
+	Code  string `json:"code"`
+	Name  string `json:"name,omitempty"`
+	Round int    `json:"round,omitempty"`
+}
+
+// Caps is each round's maximum in tenths, the way qlimaster picks it:
+// round_max_points, then max_points, then questions_per_round, then 10.
+func Caps(c *Config, rounds int) []int64 {
+	caps := make([]int64, rounds)
+	for i := range caps {
+		points := 10
+		if c != nil {
+			points = cmp.Or(c.RoundMaxPoints[strconv.Itoa(i+1)], c.MaxPoints, c.QuestionsPerRound, 10)
+		}
+		caps[i] = int64(points) * 10
+	}
+	return caps
+}
+
+// Plan resolves every upload row to a team and checks it. stored is the
+// night's caps, used when the upload has no config. Lines are index-aligned
+// with u.Teams; any problem means nothing may be saved.
+func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Problem) {
+	var problems []Problem
+	if len(u.Teams) == 0 {
+		return nil, nil, []Problem{{Code: "no_teams"}}
+	}
+
+	byID := make(map[int64]KnownTeam, len(known))
+	byKey := make(map[string]KnownTeam)
+	for _, k := range known {
+		byID[k.ID] = k
+		for _, key := range k.Keys {
+			if _, ok := byKey[key]; !ok {
+				byKey[key] = k
+			}
+		}
+	}
+
+	n := 0
+	if u.Config != nil {
+		n = u.Config.Rounds
+	}
+	for _, t := range u.Teams {
+		for k := range t.Scores {
+			if r, ok := roundNumber(k); ok {
+				n = max(n, r)
+			}
+		}
+	}
+
+	var caps []int64
+	switch {
+	case u.Config != nil:
+		caps = Caps(u.Config, n)
+	case stored != nil:
+		caps = slices.Clone(stored)
+		for len(caps) < n {
+			caps = append(caps, 100)
+		}
+	default:
+		caps = Caps(nil, n)
+	}
+
+	lines := make([]Line, len(u.Teams))
+	seenID := map[int64]bool{}
+	seenNew := map[string]bool{}
+	for i, t := range u.Teams {
+		row := i + 1
+		add := func(p Problem) { p.Row = row; problems = append(problems, p) }
+		l, scoreProblems := score(t, n, caps)
+		l.Name = t.Name
+		key := Key(t.Name)
+
+		switch {
+		case key == "":
+			add(Problem{Code: "empty_name", Name: t.Name})
+		case t.Match != nil && t.Match.TeamID != 0:
+			k, ok := byID[t.Match.TeamID]
+			if !ok {
+				add(Problem{Code: "unknown_team", Name: t.Name})
+				break
+			}
+			l.TeamID, l.Team, l.How, l.Remember = k.ID, k.Name, "match", t.Match.Remember
+		case t.Match != nil && t.Match.New:
+			l.Team, l.How = strings.TrimSpace(t.Name), "new"
+			if seenNew[key] {
+				add(Problem{Code: "duplicate_team", Name: t.Name})
+			}
+			seenNew[key] = true
+		default:
+			k, ok := byKey[key]
+			if !ok {
+				add(Problem{Code: "unmatched_name", Name: t.Name})
+				break
+			}
+			l.TeamID, l.Team, l.How = k.ID, k.Name, "alias"
+			if key == Key(k.Name) {
+				l.How = "name"
+			}
+		}
+		if l.TeamID != 0 {
+			if seenID[l.TeamID] {
+				add(Problem{Code: "duplicate_team", Name: t.Name})
+			}
+			seenID[l.TeamID] = true
+		}
+
+		for _, p := range scoreProblems {
+			add(p)
+		}
+		lines[i] = l
+	}
+
+	return lines, caps, problems
+}
+
+// score checks a row's players and scores and fills them in, n rounds wide.
+func score(t UploadTeam, n int, caps []int64) (Line, []Problem) {
+	var l Line
+	var problems []Problem
+	add := func(p Problem) { problems = append(problems, p) }
+
+	if t.Players != "" {
+		p, err := t.Players.Int64()
+		if err != nil || p < 1 {
+			add(Problem{Code: "bad_players"})
+		} else {
+			l.Players = &p
+			l.Big = p > MaxEligiblePlayers
+		}
+	}
+
+	switch {
+	case t.Total != nil && len(t.Scores) > 0:
+		add(Problem{Code: "total_with_scores"})
+	case t.Total != nil:
+		tenths, ok := toTenths(*t.Total)
+		if !ok {
+			add(Problem{Code: "bad_score"})
+		}
+		l.Tenths = tenths
+	case len(t.Scores) == 0:
+		add(Problem{Code: "no_scores"})
+	default:
+		l.Rounds = make([]*int64, n)
+		for _, k := range slices.Sorted(maps.Keys(t.Scores)) {
+			r, ok := roundNumber(k)
+			if !ok {
+				add(Problem{Code: "bad_score"})
+				continue
+			}
+			tenths, ok := toTenths(t.Scores[k])
+			if !ok {
+				add(Problem{Code: "bad_score", Round: r})
+				continue
+			}
+			l.Rounds[r-1] = &tenths
+			l.Tenths += tenths
+		}
+		for r, v := range l.Rounds {
+			if v != nil && *v >= caps[r] {
+				l.Perfect = append(l.Perfect, r+1)
+			}
+		}
+	}
+	l.Total = float64(l.Tenths) / 10
+	return l, problems
+}
+
+// roundNumber parses a scores key: a positive integer written plainly.
+func roundNumber(k string) (int, bool) {
+	r, err := strconv.Atoi(k)
+	return r, err == nil && r >= 1 && strconv.Itoa(r) == k
+}
+
+// toTenths refuses negatives and anything finer than one decimal.
+func toTenths(f float64) (int64, bool) {
+	t := math.Round(f * 10)
+	if f < 0 || math.IsNaN(f) || math.Abs(f*10-t) > 1e-6 {
+		return 0, false
+	}
+	return int64(t), true
+}
