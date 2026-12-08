@@ -153,6 +153,44 @@ func TestPlanBadScore(t *testing.T) {
 	}
 }
 
+// TestPlanBounds keeps numbers from the API inside what the store and the
+// standings key hold.
+func TestPlanBounds(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	tests := []struct {
+		name   string
+		config *Config
+		team   UploadTeam
+		want   []Problem
+		caps   []int64
+	}{
+		{"negative rounds", &Config{Rounds: -1}, UploadTeam{Name: "Dark Horse", Total: f(5)}, []Problem{{Code: "bad_config"}}, nil},
+		{"too many rounds", &Config{Rounds: MaxRounds + 1}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
+		{"max rounds", &Config{Rounds: MaxRounds}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, nil},
+		{"huge cap", &Config{MaxPoints: MaxPoints + 1}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
+		{"huge questions", &Config{QuestionsPerRound: MaxPoints + 1}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
+		{"huge round cap", &Config{RoundMaxPoints: map[string]int{"1": MaxPoints + 1}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
+		{"negative cap is unset", &Config{MaxPoints: -5, RoundMaxPoints: map[string]int{"1": -1}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, []int64{100}},
+		{"far round", nil, UploadTeam{Name: "Dark Horse", Scores: map[string]float64{"5000000": 1}}, []Problem{{Row: 1, Code: "bad_score", Round: 5000000}}, []int64{}},
+		{"huge score", nil, UploadTeam{Name: "Dark Horse", Scores: map[string]float64{"1": 1e300}}, []Problem{{Row: 1, Code: "bad_score", Round: 1}}, nil},
+		{"score over max", nil, UploadTeam{Name: "Dark Horse", Scores: map[string]float64{"1": MaxPoints + 0.1}}, []Problem{{Row: 1, Code: "bad_score", Round: 1}}, nil},
+		{"score at max", nil, UploadTeam{Name: "Dark Horse", Scores: map[string]float64{"1": MaxPoints}}, nil, nil},
+		{"huge total", nil, UploadTeam{Name: "Dark Horse", Total: f(1e300)}, []Problem{{Row: 1, Code: "bad_score"}}, nil},
+		{"total over every round", nil, UploadTeam{Name: "Dark Horse", Total: f(MaxPoints*MaxRounds + 1)}, []Problem{{Row: 1, Code: "bad_score"}}, nil},
+		{"total at every round", nil, UploadTeam{Name: "Dark Horse", Total: f(MaxPoints * MaxRounds)}, nil, nil},
+		{"total over its rounds", &Config{Rounds: 2}, UploadTeam{Name: "Dark Horse", Total: f(2*MaxPoints + 1)}, []Problem{{Row: 1, Code: "bad_score"}}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, caps, problems := Plan(Upload{Config: tt.config, Teams: []UploadTeam{tt.team}}, []KnownTeam{darkHorse}, nil)
+			require.Equal(t, tt.want, problems)
+			if tt.caps != nil {
+				require.Equal(t, tt.caps, caps)
+			}
+		})
+	}
+}
+
 func TestPlanQuizQueens(t *testing.T) {
 	lines, problems := plan(t, []KnownTeam{darkHorse},
 		UploadTeam{Name: "Dark Horse", Scores: scores(7, 9, 4, 6, 4, 7.6, 8.5, 8.5)})

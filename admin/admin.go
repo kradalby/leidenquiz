@@ -993,7 +993,7 @@ const (
 	// defaultRounds is shown for a night with no scores yet; the Rounds
 	// field shows more.
 	defaultRounds = 8
-	maxRounds     = 30
+	maxRounds     = quiz.MaxRounds
 	maxRows       = 200
 )
 
@@ -1146,10 +1146,10 @@ func problemText(p quiz.Problem) string {
 		return "There is no score."
 	case "bad_score":
 		if p.Round > 0 {
-			return fmt.Sprintf("Round %d: a score is 0 or more, with at most one decimal.", p.Round)
+			return fmt.Sprintf("Round %d: a score is 0 to %d, with at most one decimal.", p.Round, quiz.MaxPoints)
 		}
 
-		return "A score is 0 or more, with at most one decimal."
+		return fmt.Sprintf("A score is 0 to %d per round, with at most one decimal.", quiz.MaxPoints)
 	case "tiebreak_needed":
 		return "This published night would have a tie for first with no winner. Unpublish it first."
 	}
@@ -1186,7 +1186,7 @@ func parseScores(r *http.Request) (quiz.Upload, error) {
 			}
 
 			p, err := strconv.Atoi(s)
-			if err != nil || p < 1 || p > 1000 {
+			if err != nil || p < 1 || p > quiz.MaxPoints {
 				return u, inputError(fmt.Sprintf("Round %d: the maximum must be a whole number of points.", k))
 			}
 
