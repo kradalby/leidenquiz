@@ -86,10 +86,12 @@ Name resolution for each team, in order:
 
 Other rules:
 
-- `scores` keys are round numbers from `"1"`. A missing key means
-  unrecorded. An explicit `0` means zero. At most one decimal; no negatives.
-- `total` is allowed only without `scores` (totals-only archive rows).
+- `scores` keys are round numbers from `"1"` to `"30"`. A missing key means
+  unrecorded. An explicit `0` means zero. At most one decimal; 0 to 1000.
+- `total` is allowed only without `scores` (totals-only archive rows), at
+  most 1000 per round (30 rounds when the night has no round count).
   Otherwise the total is the sum of the rounds.
+- `config.rounds` is 0 to 30. A cap is at most 1000; 0 or less means unset.
 - `players` is optional, a number or a string. More than 6 marks a big team.
 - Two rows that resolve to the same team → `duplicate_team`.
 - A future or cancelled date → `not_played`. An unknown past date creates
@@ -172,7 +174,8 @@ Dry run and real upload answer the same shape:
 | 422  | `no_teams`          | `teams` is empty.                                        |
 | 422  | `no_scores`         | A row has neither `scores` nor `total`.                  |
 | 422  | `total_with_scores` | A row has both.                                          |
-| 422  | `bad_score`         | Negative, more than one decimal, or a bad round key.     |
+| 422  | `bad_score`         | Out of range, more than one decimal, or a bad round key. |
+| 422  | `bad_config`        | `config.rounds` over 30 or below 0, or a cap over 1000.  |
 | 422  | `bad_players`       | `players` is not a whole number from 1.                  |
 | 422  | `tiebreak_needed`   | Published night, tie for first: send `tiebreak_team_id`. |
 

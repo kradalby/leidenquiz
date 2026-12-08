@@ -104,14 +104,22 @@ type Problem struct {
 	Round int    `json:"round,omitempty"`
 }
 
+// Bounds on what an upload may hold, so a forged or broken file cannot
+// allocate without end or overflow the standings key.
+const (
+	MaxRounds = 30
+	MaxPoints = 1000 // per round, and per round cap
+)
+
 // Caps is each round's maximum in tenths, the way qlimaster picks it:
 // round_max_points, then max_points, then questions_per_round, then 10.
+// Zero or less is unset, as qlimaster writes 0 for unset.
 func Caps(c *Config, rounds int) []int64 {
 	caps := make([]int64, rounds)
 	for i := range caps {
 		points := 10
 		if c != nil {
-			points = cmp.Or(c.RoundMaxPoints[strconv.Itoa(i+1)], c.MaxPoints, c.QuestionsPerRound, 10)
+			points = cmp.Or(max(c.RoundMaxPoints[strconv.Itoa(i+1)], 0), max(c.MaxPoints, 0), max(c.QuestionsPerRound, 0), 10)
 		}
 		caps[i] = int64(points) * 10
 	}
@@ -127,6 +135,10 @@ func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Probl
 		return nil, nil, []Problem{{Code: "no_teams"}}
 	}
 
+	if badConfig(u.Config) {
+		return nil, nil, []Problem{{Code: "bad_config"}}
+	}
+
 	byID := make(map[int64]KnownTeam, len(known))
 	byKey := make(map[string]KnownTeam)
 	for _, k := range known {
@@ -138,18 +150,7 @@ func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Probl
 		}
 	}
 
-	n := 0
-	if u.Config != nil {
-		n = u.Config.Rounds
-	}
-	for _, t := range u.Teams {
-		for k := range t.Scores {
-			if r, ok := roundNumber(k); ok {
-				n = max(n, r)
-			}
-		}
-	}
-
+	n := roundCount(u)
 	caps := roundCaps(u.Config, stored, n)
 	lines := make([]Line, len(u.Teams))
 	seenID := map[int64]bool{}
@@ -210,6 +211,37 @@ func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Probl
 	return lines, caps, problems
 }
 
+// roundCount is the config's rounds, or the last round any team scored if
+// later. A round past MaxRounds is refused per row, so it does not count.
+func roundCount(u Upload) int {
+	n := 0
+	if u.Config != nil {
+		n = u.Config.Rounds
+	}
+	for _, t := range u.Teams {
+		for k := range t.Scores {
+			if r, ok := roundNumber(k); ok && r <= MaxRounds {
+				n = max(n, r)
+			}
+		}
+	}
+	return n
+}
+
+// badConfig is a config with more rounds or bigger caps than allowed.
+func badConfig(c *Config) bool {
+	if c == nil {
+		return false
+	}
+
+	big := c.Rounds < 0 || c.Rounds > MaxRounds || c.MaxPoints > MaxPoints || c.QuestionsPerRound > MaxPoints
+	for _, p := range c.RoundMaxPoints {
+		big = big || p > MaxPoints
+	}
+
+	return big
+}
+
 // roundCaps is the upload's config, else the stored caps widened to n
 // rounds, else 10 per round.
 func roundCaps(c *Config, stored []int64, n int) []int64 {
@@ -245,7 +277,8 @@ func score(t UploadTeam, n int, caps []int64) (Line, []Problem) {
 	case t.Total != nil && len(t.Scores) > 0:
 		add(Problem{Code: "total_with_scores"})
 	case t.Total != nil:
-		tenths, ok := toTenths(*t.Total)
+		// A night with no round count may still have had every round.
+		tenths, ok := toTenths(*t.Total, float64(MaxPoints*cmp.Or(n, MaxRounds)))
 		if !ok {
 			add(Problem{Code: "bad_score"})
 		}
@@ -260,7 +293,10 @@ func score(t UploadTeam, n int, caps []int64) (Line, []Problem) {
 				add(Problem{Code: "bad_score"})
 				continue
 			}
-			tenths, ok := toTenths(t.Scores[k])
+			tenths, ok := toTenths(t.Scores[k], MaxPoints)
+			if r > MaxRounds {
+				ok = false
+			}
 			if !ok {
 				add(Problem{Code: "bad_score", Round: r})
 				continue
@@ -284,10 +320,11 @@ func roundNumber(k string) (int, bool) {
 	return r, err == nil && r >= 1 && strconv.Itoa(r) == k
 }
 
-// toTenths refuses negatives and anything finer than one decimal.
-func toTenths(f float64) (int64, bool) {
+// toTenths refuses negatives, more than most and anything finer than one
+// decimal.
+func toTenths(f, most float64) (int64, bool) {
 	t := math.Round(f * 10)
-	if f < 0 || math.IsNaN(f) || math.Abs(f*10-t) > 1e-6 {
+	if !(f >= 0 && f <= most) || math.Abs(f*10-t) > 1e-6 {
 		return 0, false
 	}
 	return int64(t), true
