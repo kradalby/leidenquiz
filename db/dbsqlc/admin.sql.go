@@ -91,23 +91,23 @@ func (q *Queries) GetTeamByKey(ctx context.Context, nameKey string) (Team, error
 }
 
 const insertResult = `-- name: InsertResult :exec
-INSERT INTO results (date, team_id, halfpoints, rounds, big_team, raw_name) VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO results (date, team_id, tenths, rounds, big_team, raw_name) VALUES (?, ?, ?, ?, ?, ?)
 `
 
 type InsertResultParams struct {
-	Date       string         `db:"date"`
-	TeamID     int64          `db:"team_id"`
-	Halfpoints int64          `db:"halfpoints"`
-	Rounds     sql.NullString `db:"rounds"`
-	BigTeam    int64          `db:"big_team"`
-	RawName    string         `db:"raw_name"`
+	Date    string         `db:"date"`
+	TeamID  int64          `db:"team_id"`
+	Tenths  int64          `db:"tenths"`
+	Rounds  sql.NullString `db:"rounds"`
+	BigTeam int64          `db:"big_team"`
+	RawName string         `db:"raw_name"`
 }
 
 func (q *Queries) InsertResult(ctx context.Context, arg InsertResultParams) error {
 	_, err := q.db.ExecContext(ctx, insertResult,
 		arg.Date,
 		arg.TeamID,
-		arg.Halfpoints,
+		arg.Tenths,
 		arg.Rounds,
 		arg.BigTeam,
 		arg.RawName,
@@ -137,17 +137,17 @@ func (q *Queries) InsertTrack(ctx context.Context, arg InsertTrackParams) error 
 }
 
 const listNightResults = `-- name: ListNightResults :many
-SELECT r.team_id, t.name AS team_name, r.halfpoints, r.big_team
+SELECT r.team_id, t.name AS team_name, r.tenths, r.big_team
 FROM results r JOIN teams t ON t.id = r.team_id
 WHERE r.date = ?
-ORDER BY r.halfpoints DESC, t.name
+ORDER BY r.tenths DESC, t.name
 `
 
 type ListNightResultsRow struct {
-	TeamID     int64  `db:"team_id"`
-	TeamName   string `db:"team_name"`
-	Halfpoints int64  `db:"halfpoints"`
-	BigTeam    int64  `db:"big_team"`
+	TeamID   int64  `db:"team_id"`
+	TeamName string `db:"team_name"`
+	Tenths   int64  `db:"tenths"`
+	BigTeam  int64  `db:"big_team"`
 }
 
 // Every result of one night, published or not, for admin checks.
@@ -163,7 +163,7 @@ func (q *Queries) ListNightResults(ctx context.Context, date string) ([]ListNigh
 		if err := rows.Scan(
 			&i.TeamID,
 			&i.TeamName,
-			&i.Halfpoints,
+			&i.Tenths,
 			&i.BigTeam,
 		); err != nil {
 			return nil, err
