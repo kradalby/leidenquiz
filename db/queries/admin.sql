@@ -111,6 +111,9 @@ UPDATE team_aliases SET team_id = sqlc.arg(into) WHERE team_id = sqlc.arg(from);
 -- name: ClearTiebreakTeam :exec
 UPDATE nights SET tiebreak_team_id = sqlc.arg(into) WHERE tiebreak_team_id = sqlc.arg(from);
 
+-- name: MoveTiebreak :exec
+UPDATE nights SET tiebreak_team_id = sqlc.arg(into) WHERE tiebreak_team_id = sqlc.arg(from);
+
 -- name: DeleteTeam :exec
 DELETE FROM teams WHERE id = ?;
 
