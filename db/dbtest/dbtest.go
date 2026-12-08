@@ -25,6 +25,7 @@ var Seed = dbsqlc.SeedSettingsParams{
 	MapUrl:       "https://maps.example/burcht",
 	BookingUrl:   "https://book.example/burcht",
 	DefaultRoom:  "upstairs, in the Grand Café",
+	UploadPrompt: db.DefaultPrompt,
 }
 
 // Open is an empty, migrated database in tb's temp dir.

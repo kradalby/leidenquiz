@@ -20,6 +20,7 @@ type AdminSettings struct {
 	MapURL      string
 	BookingURL  string
 	DefaultRoom string
+	Prompt      string
 }
 
 // AdminNightRow is a night in the admin list.
@@ -61,9 +62,14 @@ type AdminNight struct {
 	Theme      string
 	Playlist   string
 	Tracks     [10]Track
+
+	// Prompt is the upload prompt with this night filled in; empty hides it.
+	Prompt string
 }
 
 const inputClass = "min-h-11 w-full min-w-0 rounded-lg border-[1.5px] border-muted bg-white px-3 text-base"
+
+const textareaClass = inputClass + " py-2"
 
 // AdminPage wraps an admin body: no analytics, never indexed.
 func AdminPage(site Site, title, flash, problem string, body ...elem.Node) *elem.Element {
@@ -84,6 +90,7 @@ func AdminPage(site Site, title, flash, problem string, body ...elem.Node) *elem
 			elem.Title(nil, elem.Text(title+" | Admin | "+SiteName)),
 			elem.Link(attrs.Props{attrs.Rel: "icon", attrs.Href: site.Assets.URL("favicon.svg"), attrs.Type: "image/svg+xml"}),
 			elem.Link(attrs.Props{attrs.Rel: "stylesheet", attrs.Href: site.Assets.URL("site.css")}),
+			elem.Script(attrs.Props{attrs.Src: site.Assets.URL("copy.js"), attrs.Defer: "true"}),
 		),
 		elem.Body(attrs.Props{attrs.Class: "min-h-screen antialiased"},
 			elem.Header(attrs.Props{attrs.Class: "mx-auto flex max-w-[860px] flex-wrap items-center justify-between gap-4 px-4 py-4"},
@@ -170,6 +177,10 @@ func AdminSettingsPage(site Site, s AdminSettings, flash, problem string) *elem.
 			field("Default room", "room", s.DefaultRoom, nil),
 			field("Map link", "map", s.MapURL, attrs.Props{attrs.Type: "url"}),
 			field("Booking link", "booking", s.BookingURL, attrs.Props{attrs.Type: "url"}),
+			elem.Label(attrs.Props{attrs.For: "upload_prompt", attrs.Class: "flex min-w-0 flex-col gap-1 text-sm font-medium"},
+				elem.Text("Upload prompt"),
+				elem.Textarea(attrs.Props{attrs.Name: "upload_prompt", attrs.ID: "upload_prompt", attrs.Rows: "12", attrs.Class: textareaClass}, elem.Text(s.Prompt))),
+			note("Shown on each night's page to paste into an LLM agent with the score file. {base} becomes the site address, {date} the night's date."),
 			submit("Save settings"),
 		),
 	)
@@ -223,6 +234,14 @@ func AdminNightPage(site Site, n AdminNight, flash, problem string) *elem.Elemen
 
 	body := []elem.Node{
 		section("Publish", form(base+"/publish", "publish", publishControls(n)...)),
+	}
+
+	if n.Prompt != "" {
+		body = append(body, section("Upload scores",
+			note("Paste this into an LLM agent together with the score file."),
+			elem.Textarea(attrs.Props{attrs.ID: "prompt", attrs.Readonly: "true", attrs.Rows: "12", attrs.AriaLabel: "Upload prompt", attrs.Class: textareaClass}, elem.Text(n.Prompt)),
+			elem.Button(attrs.Props{attrs.Type: "button", "data-copy": "prompt", attrs.Class: "min-h-11 self-start rounded-full bg-ink px-6 font-semibold text-paper"}, elem.Text("Copy prompt")),
+		))
 	}
 
 	if len(n.Tied) > 1 {
