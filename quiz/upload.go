@@ -37,10 +37,30 @@ type Match struct {
 // UploadTeam is one qlimaster team row, plus an optional match.
 type UploadTeam struct {
 	Name    string             `json:"name"`
-	Players json.Number        `json:"players"` // qlimaster sends "4"; accept 4 too
+	Players Players            `json:"players"`
 	Scores  map[string]float64 `json:"scores"`
 	Total   *float64           `json:"total"`
 	Match   *Match             `json:"match"`
+}
+
+// Players is a headcount as sent: qlimaster writes "4", or "" when unknown;
+// 4 is accepted too. Plan refuses anything not a whole number.
+type Players string
+
+func (p *Players) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		*p = Players(s)
+
+		return nil
+	}
+
+	var n json.Number
+
+	err := json.Unmarshal(b, &n)
+	*p = Players(n)
+
+	return err
 }
 
 // Upload is one night of scores as sent.
@@ -209,7 +229,7 @@ func score(t UploadTeam, n int, caps []int64) (Line, []Problem) {
 	add := func(p Problem) { problems = append(problems, p) }
 
 	if t.Players != "" {
-		p, err := t.Players.Int64()
+		p, err := strconv.ParseInt(string(t.Players), 10, 64)
 		if err != nil || p < 1 {
 			add(Problem{Code: "bad_players"})
 		} else {
