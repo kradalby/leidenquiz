@@ -82,6 +82,11 @@ func (a *Admin) Handler() http.Handler {
 	m.HandleFunc("POST /admin/nights/{date}/tiebreak", a.posted("tiebreak", a.saveTiebreak))
 	m.HandleFunc("POST /admin/nights/{date}/delete-results", a.posted("delete-results", a.deleteResults))
 	m.HandleFunc("POST /admin/nights/{date}/delete", a.posted("delete", a.deleteNight))
+	m.HandleFunc("GET /admin/teams", a.teams)
+	m.HandleFunc("POST /admin/teams/{id}/rename", a.posted("rename", a.renameTeam))
+	m.HandleFunc("POST /admin/teams/{id}/alias", a.posted("alias", a.addAlias))
+	m.HandleFunc("POST /admin/teams/{id}/unalias", a.posted("unalias", a.removeAlias))
+	m.HandleFunc("POST /admin/teams/{id}/merge", a.posted("merge", a.mergeTeam))
 	m.HandleFunc("GET /admin/api", a.apiDocs)
 	m.HandleFunc("GET /admin/api/teams", a.apiTeams)
 	m.HandleFunc("GET /admin/api/nights/{date}", a.apiNight)
@@ -1259,4 +1264,218 @@ func formCount(f url.Values, name string, most int) (int, error) {
 	}
 
 	return n, nil
+}
+
+// --- teams ---
+
+func (a *Admin) teams(w http.ResponseWriter, r *http.Request) {
+	a.teamsPage(w, r, http.StatusOK, flash(r), "")
+}
+
+func (a *Admin) teamsPage(w http.ResponseWriter, r *http.Request, status int, flash, problem string) {
+	list, err := a.listTeams(r.Context())
+	if err != nil {
+		a.fail(w, r, err)
+
+		return
+	}
+
+	teams := make([]ui.AdminTeam, 0, len(list))
+	for _, t := range list {
+		teams = append(teams, ui.AdminTeam{ID: t.ID, Name: t.Name, Aliases: t.Aliases, Nights: t.Nights, LastPlayed: t.LastPlayed})
+	}
+
+	a.render(w, status, ui.AdminTeamsPage(a.site, teams, flash, problem))
+}
+
+var errNoTeam = inputError("There is no such team.")
+
+// writeTeam runs fn on an existing team in one transaction, then answers:
+// back to the list, or the list again with the problem.
+func (a *Admin) writeTeam(w http.ResponseWriter, r *http.Request, fn func(ctx context.Context, q *dbsqlc.Queries, team dbsqlc.Team) error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+
+		return
+	}
+
+	ctx := r.Context()
+
+	err = a.db.InTx(ctx, func(q *dbsqlc.Queries) error {
+		team, err := q.GetTeam(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNoTeam
+		}
+
+		if err != nil {
+			return err
+		}
+
+		return fn(ctx, q, team)
+	})
+
+	var bad inputError
+	if errors.As(err, &bad) {
+		a.teamsPage(w, r, http.StatusUnprocessableEntity, "", string(bad))
+
+		return
+	}
+
+	if err != nil {
+		a.fail(w, r, err)
+
+		return
+	}
+
+	a.audit(r, r.PostForm.Get("form"))
+	a.changed()
+	htmx.Redirect(w, r, "/admin/teams?saved=1")
+}
+
+// claimable refuses a key that already names or matches another team: two
+// teams answering to one spelling would make matching a guess.
+func claimable(ctx context.Context, q *dbsqlc.Queries, id int64, key string) error {
+	t, err := q.GetTeamByKey(ctx, key)
+	if err == nil && t.ID != id {
+		return inputError("Another team is called " + t.Name + ".")
+	}
+
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+
+	al, err := q.GetAlias(ctx, key)
+	if err == nil && al.TeamID != id {
+		return inputError("Another team already answers to " + key + ".")
+	}
+
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+
+	return nil
+}
+
+func (a *Admin) renameTeam(w http.ResponseWriter, r *http.Request) {
+	a.writeTeam(w, r, func(ctx context.Context, q *dbsqlc.Queries, team dbsqlc.Team) error {
+		name, err := text(r, "name", "Name", true)
+		if err != nil {
+			return err
+		}
+
+		key := quiz.Key(name)
+		if err := claimable(ctx, q, team.ID, key); err != nil {
+			return err
+		}
+
+		// The new name may have been an alias; it needs none now.
+		if err := q.DeleteAlias(ctx, dbsqlc.DeleteAliasParams{Spelling: key, TeamID: team.ID}); err != nil {
+			return err
+		}
+
+		if err := q.RenameTeam(ctx, dbsqlc.RenameTeamParams{Name: name, NameKey: key, ID: team.ID}); err != nil {
+			return err
+		}
+
+		if key == team.NameKey {
+			return nil
+		}
+
+		// Sheets with the old name keep matching.
+		return q.InsertAlias(ctx, dbsqlc.InsertAliasParams{Spelling: team.NameKey, TeamID: team.ID})
+	})
+}
+
+func (a *Admin) addAlias(w http.ResponseWriter, r *http.Request) {
+	a.writeTeam(w, r, func(ctx context.Context, q *dbsqlc.Queries, team dbsqlc.Team) error {
+		s, err := text(r, "spelling", "Spelling", true)
+		if err != nil {
+			return err
+		}
+
+		key := quiz.Key(s)
+		if key == team.NameKey {
+			return inputError(team.Name + " already matches " + s + " by its name.")
+		}
+
+		if err := claimable(ctx, q, team.ID, key); err != nil {
+			return err
+		}
+
+		return q.InsertAlias(ctx, dbsqlc.InsertAliasParams{Spelling: key, TeamID: team.ID})
+	})
+}
+
+func (a *Admin) removeAlias(w http.ResponseWriter, r *http.Request) {
+	a.writeTeam(w, r, func(ctx context.Context, q *dbsqlc.Queries, team dbsqlc.Team) error {
+		// The stored spelling, as the page wrote it.
+		return q.DeleteAlias(ctx, dbsqlc.DeleteAliasParams{Spelling: r.PostForm.Get("spelling"), TeamID: team.ID})
+	})
+}
+
+// mergeTeam folds the team from into this one: its results, aliases and
+// tie-break wins move over and its name becomes an alias.
+func (a *Admin) mergeTeam(w http.ResponseWriter, r *http.Request) {
+	a.writeTeam(w, r, func(ctx context.Context, q *dbsqlc.Queries, into dbsqlc.Team) error {
+		id, err := strconv.ParseInt(strings.TrimSpace(r.PostForm.Get("from")), 10, 64)
+		if err != nil {
+			return inputError("Pick the team to merge into " + into.Name + ".")
+		}
+
+		if id == into.ID {
+			return inputError("A team cannot be merged into itself.")
+		}
+
+		from, err := q.GetTeam(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNoTeam
+		}
+
+		if err != nil {
+			return err
+		}
+
+		shared, err := q.SharedNights(ctx, dbsqlc.SharedNightsParams{One: into.ID, Other: from.ID})
+		if err != nil {
+			return err
+		}
+
+		if len(shared) > 0 {
+			return inputError(from.Name + " and " + into.Name + " both played on " + strings.Join(shared, ", ") +
+				". Fix the scores of those nights first.")
+		}
+
+		dates, err := q.TeamNights(ctx, from.ID)
+		if err != nil {
+			return err
+		}
+
+		ids := func(id int64) sql.NullInt64 { return sql.NullInt64{Int64: id, Valid: true} }
+		steps := []func() error{
+			func() error { return q.MoveResults(ctx, dbsqlc.MoveResultsParams{Into: into.ID, From: from.ID}) },
+			func() error { return q.MoveAliases(ctx, dbsqlc.MoveAliasesParams{Into: into.ID, From: from.ID}) },
+			func() error {
+				return q.ClearTiebreakTeam(ctx, dbsqlc.ClearTiebreakTeamParams{Into: ids(into.ID), From: ids(from.ID)})
+			},
+			func() error { return q.DeleteTeam(ctx, from.ID) },
+			func() error {
+				return q.InsertAlias(ctx, dbsqlc.InsertAliasParams{Spelling: from.NameKey, TeamID: into.ID})
+			},
+		}
+		for _, step := range steps {
+			if err := step(); err != nil {
+				return err
+			}
+		}
+
+		// A dry run made before the merge names a team that is gone.
+		for _, d := range dates {
+			if err := q.SetVersion(ctx, dbsqlc.SetVersionParams{Date: d, Version: rand.Text()}); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
 }
