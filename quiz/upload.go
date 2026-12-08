@@ -150,19 +150,7 @@ func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Probl
 		}
 	}
 
-	var caps []int64
-	switch {
-	case u.Config != nil:
-		caps = Caps(u.Config, n)
-	case stored != nil:
-		caps = slices.Clone(stored)
-		for len(caps) < n {
-			caps = append(caps, 100)
-		}
-	default:
-		caps = Caps(nil, n)
-	}
-
+	caps := roundCaps(u.Config, stored, n)
 	lines := make([]Line, len(u.Teams))
 	seenID := map[int64]bool{}
 	seenKey := map[string]bool{}
@@ -220,6 +208,21 @@ func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Probl
 	}
 
 	return lines, caps, problems
+}
+
+// roundCaps is the upload's config, else the stored caps widened to n
+// rounds, else 10 per round.
+func roundCaps(c *Config, stored []int64, n int) []int64 {
+	if c != nil || stored == nil {
+		return Caps(c, n)
+	}
+
+	caps := slices.Clone(stored)
+	for len(caps) < n {
+		caps = append(caps, 100)
+	}
+
+	return caps
 }
 
 // score checks a row's players and scores and fills them in, n rounds wide.
