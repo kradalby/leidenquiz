@@ -10,6 +10,20 @@ import (
 	"database/sql"
 )
 
+const clearTiebreakTeam = `-- name: ClearTiebreakTeam :exec
+UPDATE nights SET tiebreak_team_id = ?1 WHERE tiebreak_team_id = ?2
+`
+
+type ClearTiebreakTeamParams struct {
+	Into sql.NullInt64 `db:"into"`
+	From sql.NullInt64 `db:"from"`
+}
+
+func (q *Queries) ClearTiebreakTeam(ctx context.Context, arg ClearTiebreakTeamParams) error {
+	_, err := q.db.ExecContext(ctx, clearTiebreakTeam, arg.Into, arg.From)
+	return err
+}
+
 const countResults = `-- name: CountResults :one
 SELECT count(*) FROM results WHERE date = ?
 `
@@ -37,6 +51,20 @@ func (q *Queries) CreateTeam(ctx context.Context, arg CreateTeamParams) (int64, 
 	return id, err
 }
 
+const deleteAlias = `-- name: DeleteAlias :exec
+DELETE FROM team_aliases WHERE spelling = ? AND team_id = ?
+`
+
+type DeleteAliasParams struct {
+	Spelling string `db:"spelling"`
+	TeamID   int64  `db:"team_id"`
+}
+
+func (q *Queries) DeleteAlias(ctx context.Context, arg DeleteAliasParams) error {
+	_, err := q.db.ExecContext(ctx, deleteAlias, arg.Spelling, arg.TeamID)
+	return err
+}
+
 const deleteNight = `-- name: DeleteNight :exec
 DELETE FROM nights WHERE date = ?
 `
@@ -52,6 +80,15 @@ DELETE FROM results WHERE date = ?
 
 func (q *Queries) DeleteResults(ctx context.Context, date string) error {
 	_, err := q.db.ExecContext(ctx, deleteResults, date)
+	return err
+}
+
+const deleteTeam = `-- name: DeleteTeam :exec
+DELETE FROM teams WHERE id = ?
+`
+
+func (q *Queries) DeleteTeam(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, deleteTeam, id)
 	return err
 }
 
@@ -77,6 +114,28 @@ type EnsureNightParams struct {
 func (q *Queries) EnsureNight(ctx context.Context, arg EnsureNightParams) error {
 	_, err := q.db.ExecContext(ctx, ensureNight, arg.Date, arg.Version)
 	return err
+}
+
+const getAlias = `-- name: GetAlias :one
+SELECT spelling, team_id FROM team_aliases WHERE spelling = ?
+`
+
+func (q *Queries) GetAlias(ctx context.Context, spelling string) (TeamAlias, error) {
+	row := q.db.QueryRowContext(ctx, getAlias, spelling)
+	var i TeamAlias
+	err := row.Scan(&i.Spelling, &i.TeamID)
+	return i, err
+}
+
+const getTeam = `-- name: GetTeam :one
+SELECT id, name, name_key FROM teams WHERE id = ?
+`
+
+func (q *Queries) GetTeam(ctx context.Context, id int64) (Team, error) {
+	row := q.db.QueryRowContext(ctx, getTeam, id)
+	var i Team
+	err := row.Scan(&i.ID, &i.Name, &i.NameKey)
+	return i, err
 }
 
 const getTeamByKey = `-- name: GetTeamByKey :one
@@ -350,6 +409,49 @@ func (q *Queries) ListTeams(ctx context.Context) ([]Team, error) {
 	return items, nil
 }
 
+const moveAliases = `-- name: MoveAliases :exec
+UPDATE team_aliases SET team_id = ?1 WHERE team_id = ?2
+`
+
+type MoveAliasesParams struct {
+	Into int64 `db:"into"`
+	From int64 `db:"from"`
+}
+
+func (q *Queries) MoveAliases(ctx context.Context, arg MoveAliasesParams) error {
+	_, err := q.db.ExecContext(ctx, moveAliases, arg.Into, arg.From)
+	return err
+}
+
+const moveResults = `-- name: MoveResults :exec
+UPDATE results SET team_id = ?1 WHERE team_id = ?2
+`
+
+type MoveResultsParams struct {
+	Into int64 `db:"into"`
+	From int64 `db:"from"`
+}
+
+func (q *Queries) MoveResults(ctx context.Context, arg MoveResultsParams) error {
+	_, err := q.db.ExecContext(ctx, moveResults, arg.Into, arg.From)
+	return err
+}
+
+const renameTeam = `-- name: RenameTeam :exec
+UPDATE teams SET name = ?, name_key = ? WHERE id = ?
+`
+
+type RenameTeamParams struct {
+	Name    string `db:"name"`
+	NameKey string `db:"name_key"`
+	ID      int64  `db:"id"`
+}
+
+func (q *Queries) RenameTeam(ctx context.Context, arg RenameTeamParams) error {
+	_, err := q.db.ExecContext(ctx, renameTeam, arg.Name, arg.NameKey, arg.ID)
+	return err
+}
+
 const setNightInfo = `-- name: SetNightInfo :exec
 UPDATE nights SET quizmaster = ?, music_theme = ?, playlist_url = ? WHERE date = ?
 `
@@ -483,6 +585,72 @@ type SetVersionParams struct {
 func (q *Queries) SetVersion(ctx context.Context, arg SetVersionParams) error {
 	_, err := q.db.ExecContext(ctx, setVersion, arg.Version, arg.Date)
 	return err
+}
+
+const sharedNights = `-- name: SharedNights :many
+SELECT a.date FROM results a JOIN results b ON b.date = a.date
+WHERE a.team_id = ?1 AND b.team_id = ?2
+ORDER BY a.date
+`
+
+type SharedNightsParams struct {
+	One   int64 `db:"one"`
+	Other int64 `db:"other"`
+}
+
+// Dates both teams have results on: merging them would put one team on a
+// night twice.
+func (q *Queries) SharedNights(ctx context.Context, arg SharedNightsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, sharedNights, arg.One, arg.Other)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var date string
+		if err := rows.Scan(&date); err != nil {
+			return nil, err
+		}
+		items = append(items, date)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const teamNights = `-- name: TeamNights :many
+SELECT date FROM results WHERE team_id = ?1
+UNION
+SELECT date FROM nights WHERE tiebreak_team_id = ?1
+`
+
+// Every night that names the team, by result or by tie-break.
+func (q *Queries) TeamNights(ctx context.Context, id int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, teamNights, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var date string
+		if err := rows.Scan(&date); err != nil {
+			return nil, err
+		}
+		items = append(items, date)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const teamStats = `-- name: TeamStats :many
