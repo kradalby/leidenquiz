@@ -452,6 +452,17 @@ func (q *Queries) RenameTeam(ctx context.Context, arg RenameTeamParams) error {
 	return err
 }
 
+const renewVersions = `-- name: RenewVersions :exec
+UPDATE nights SET version = lower(hex(randomblob(16)))
+`
+
+// A team edit can change how any pending upload's names match, so every
+// night's dry run goes stale; team edits are rare.
+func (q *Queries) RenewVersions(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, renewVersions)
+	return err
+}
+
 const setNightInfo = `-- name: SetNightInfo :exec
 UPDATE nights SET quizmaster = ?, music_theme = ?, playlist_url = ? WHERE date = ?
 `
