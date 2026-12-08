@@ -40,6 +40,13 @@ const (
 // settle delay.
 const htmxConfig = `{"includeIndicatorCSS":false,"defaultSettleDelay":0}`
 
+// Shared across pages; attrs has no constant for inputmode.
+const (
+	stackClass = "flex flex-col gap-3"
+	boldClass  = "font-semibold"
+	inputMode  = "inputmode"
+)
+
 // Page wraps a page body in the document.
 func Page(site Site, meta seo.Meta, nav Nav, body ...elem.Node) (*elem.Element, error) {
 	meta = withSite(meta)

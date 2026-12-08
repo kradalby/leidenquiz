@@ -172,7 +172,7 @@ func scoreSheet() elem.Node {
 			),
 			elem.Fragment(rows...),
 			elem.Div(attrs.Props{attrs.Class: "flex items-center justify-between border-t-[1.5px] border-ink pt-2"},
-				elem.Span(attrs.Props{attrs.Class: "font-semibold"}, elem.Text("Total")),
+				elem.Span(attrs.Props{attrs.Class: boldClass}, elem.Text("Total")),
 				elem.Span(attrs.Props{attrs.Class: "font-hand text-[32px] text-red"}, elem.Text("?? / 80")),
 			),
 		),
@@ -189,7 +189,7 @@ func scoreSheet() elem.Node {
 func formatCard(head elem.Node, title, text string) elem.Node {
 	return elem.Div(attrs.Props{attrs.Class: "flex flex-col gap-1.5 rounded-2xl bg-paper p-6"},
 		head,
-		elem.Span(attrs.Props{attrs.Class: "font-semibold"}, elem.Text(title)),
+		elem.Span(attrs.Props{attrs.Class: boldClass}, elem.Text(title)),
 		elem.Span(attrs.Props{attrs.Class: "text-[15px] leading-normal text-muted"}, elem.Text(text)),
 	)
 }
@@ -282,7 +282,7 @@ func seasonTop(h Home) elem.Node {
 		elem.Ol(attrs.Props{attrs.Class: "m-0 flex list-none flex-col gap-2 p-0"}, items...),
 		elem.P(attrs.Props{attrs.Class: "m-0 text-[15px] text-muted"},
 			elem.Text("Last quiz: "+LongDate(h.Latest)+" · "),
-			elem.A(attrs.Props{attrs.Href: "/rounds/" + h.Latest, attrs.Class: "font-semibold"}, elem.Text("Results of this quiz")),
+			elem.A(attrs.Props{attrs.Href: "/rounds/" + h.Latest, attrs.Class: boldClass}, elem.Text("Results of this quiz")),
 		),
 	)
 }
