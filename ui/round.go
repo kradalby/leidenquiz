@@ -12,9 +12,13 @@ import (
 type Placed struct {
 	Place  int
 	Name   string
-	Half   int64
+	Tenths int64
 	Big    bool
 	Winner bool
+	// Rounds is tenths per round, nil = unrecorded; nil for a totals-only row.
+	Rounds []*int64
+	// Perfect marks rounds scored at or above their cap, by index.
+	Perfect map[int]bool
 }
 
 // Round is one published night.
@@ -27,6 +31,8 @@ type Round struct {
 	// Board is the leaderboard of the night's season.
 	Board   string
 	Results []Placed
+	// Caps is tenths per round; its length is the round columns shown.
+	Caps []int64
 	// Music is nil until the round is complete.
 	Music *MusicRound
 }
@@ -53,7 +59,7 @@ func RoundPage(site Site, r Round) (*elem.Element, error) {
 			h1(elem.Text("Results "), em(DayMonth(r.Date))),
 			elem.P(attrs.Props{attrs.Class: "m-0 text-base text-muted"}, elem.Text(where)),
 		),
-		results(r.Results),
+		results(r.Results, len(r.Caps)),
 	}
 
 	if r.Music != nil {
@@ -65,7 +71,7 @@ func RoundPage(site Site, r Round) (*elem.Element, error) {
 	return Page(site, meta, NavNone, container("gap-9 pt-10 pb-[72px]", body...))
 }
 
-func results(rs []Placed) elem.Node {
+func results(rs []Placed, rounds int) elem.Node {
 	if len(rs) == 0 {
 		return elem.P(attrs.Props{attrs.Class: "m-0 text-lg text-body"}, elem.Text("No scores for this quiz."))
 	}
@@ -81,21 +87,52 @@ func results(rs []Placed) elem.Node {
 			name = append(name, elem.Span(attrs.Props{attrs.Class: "ml-2 rounded-full bg-chip px-2 py-0.5 text-xs font-medium whitespace-nowrap text-muted"}, elem.Text("7+ players")))
 		}
 
-		rows = append(rows, elem.Tr(attrs.Props{attrs.Class: "border-t border-line-soft"},
+		cells := []elem.Node{
 			elem.Td(attrs.Props{attrs.Class: "w-12 py-3.5 pr-2 pl-5"}, placeChip(r.Place)),
 			elem.Td(attrs.Props{attrs.Class: "px-2 py-3.5 font-semibold"}, name...),
-			elem.Td(attrs.Props{attrs.Class: "py-3.5 pr-5 pl-2 text-right"}, elem.Text(Points(r.Half))),
-		))
+		}
+		for i := range rounds {
+			cells = append(cells, roundCell(r, i))
+		}
+
+		cells = append(cells, elem.Td(attrs.Props{attrs.Class: "py-3.5 pr-5 pl-2 text-right"}, elem.Text(Points(r.Tenths))))
+		rows = append(rows, elem.Tr(attrs.Props{attrs.Class: "border-t border-line-soft"}, cells...))
 	}
 
-	return elem.Section(attrs.Props{attrs.Class: "overflow-hidden rounded-[20px] border-[1.5px] border-ink bg-white"},
+	head := []elem.Node{
+		elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "py-3.5 pr-2 pl-5 font-medium"}, elem.Text("Place")),
+		elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "px-2 py-3.5 font-medium"}, elem.Text("Team")),
+	}
+	for i := range rounds {
+		n := itoa(i + 1)
+		head = append(head, elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "px-1.5 py-3.5 text-center font-medium"},
+			elem.Abbr(attrs.Props{attrs.Title: "Round " + n}, elem.Text("R"+n))))
+	}
+
+	head = append(head, elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "py-3.5 pr-5 pl-2 text-right font-medium"}, elem.Text("Points")))
+
+	return elem.Section(attrs.Props{attrs.Class: "overflow-x-auto rounded-[20px] border-[1.5px] border-ink bg-white"},
 		elem.Table(attrs.Props{attrs.Class: "w-full border-collapse text-base tabular-nums"},
-			elem.THead(nil, elem.Tr(attrs.Props{attrs.Class: "bg-paper text-left text-[13px] text-muted"},
-				elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "py-3.5 pr-2 pl-5 font-medium"}, elem.Text("Place")),
-				elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "px-2 py-3.5 font-medium"}, elem.Text("Team")),
-				elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "py-3.5 pr-5 pl-2 text-right font-medium"}, elem.Text("Points")),
-			)),
+			elem.THead(nil, elem.Tr(attrs.Props{attrs.Class: "bg-paper text-left text-[13px] text-muted"}, head...)),
 			elem.TBody(nil, rows...),
+		),
+	)
+}
+
+// roundCell is one round's score; unrecorded is a dash.
+func roundCell(r Placed, i int) elem.Node {
+	text := "–"
+	if i < len(r.Rounds) && r.Rounds[i] != nil {
+		text = Points(*r.Rounds[i])
+	}
+
+	if !r.Perfect[i] {
+		return elem.Td(attrs.Props{attrs.Class: "px-1.5 py-3.5 text-center text-body"}, elem.Text(text))
+	}
+
+	return elem.Td(attrs.Props{attrs.Class: "px-1.5 py-3.5 text-center"},
+		elem.Span(attrs.Props{attrs.Title: "Perfect round", attrs.Class: "rounded bg-red px-1.5 py-0.5 font-semibold text-white"},
+			elem.Text(text), elem.Span(attrs.Props{attrs.Class: "sr-only"}, elem.Text(", perfect round")),
 		),
 	)
 }

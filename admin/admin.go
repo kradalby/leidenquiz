@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -77,9 +78,19 @@ func (a *Admin) Handler() http.Handler {
 	m.HandleFunc("POST /admin/nights/{date}/info", a.posted("info", a.saveInfo))
 	m.HandleFunc("POST /admin/nights/{date}/played", a.posted("played", a.savePlayed))
 	m.HandleFunc("POST /admin/nights/{date}/publish", a.posted("publish", a.publish))
+	m.HandleFunc("POST /admin/nights/{date}/scores", a.posted("scores", a.saveScores))
 	m.HandleFunc("POST /admin/nights/{date}/tiebreak", a.posted("tiebreak", a.saveTiebreak))
 	m.HandleFunc("POST /admin/nights/{date}/delete-results", a.posted("delete-results", a.deleteResults))
 	m.HandleFunc("POST /admin/nights/{date}/delete", a.posted("delete", a.deleteNight))
+	m.HandleFunc("GET /admin/teams", a.teams)
+	m.HandleFunc("POST /admin/teams/{id}/rename", a.posted("rename", a.renameTeam))
+	m.HandleFunc("POST /admin/teams/{id}/alias", a.posted("alias", a.addAlias))
+	m.HandleFunc("POST /admin/teams/{id}/unalias", a.posted("unalias", a.removeAlias))
+	m.HandleFunc("POST /admin/teams/{id}/merge", a.posted("merge", a.mergeTeam))
+	m.HandleFunc("GET /admin/api", a.apiDocs)
+	m.HandleFunc("GET /admin/api/teams", a.apiTeams)
+	m.HandleFunc("GET /admin/api/nights/{date}", a.apiNight)
+	m.HandleFunc("PUT /admin/api/nights/{date}/results", a.putResults)
 
 	return m
 }
@@ -336,7 +347,7 @@ func settingsView(st dbsqlc.Setting) ui.AdminSettings {
 	return ui.AdminSettings{
 		Weekday: int(st.Weekday), Start: st.StartTime, Fee: fmt.Sprintf("%d.%02d", st.FeeCents/100, st.FeeCents%100),
 		Arrive: st.ArriveNote, VenueName: st.VenueName, Address: st.VenueAddress, MapURL: st.MapUrl,
-		BookingURL: st.BookingUrl, DefaultRoom: st.DefaultRoom,
+		BookingURL: st.BookingUrl, DefaultRoom: st.DefaultRoom, Prompt: st.UploadPrompt,
 	}
 }
 
@@ -360,6 +371,7 @@ func (a *Admin) saveSettings(w http.ResponseWriter, r *http.Request) {
 		v := ui.AdminSettings{
 			Start: f.Get("start"), Fee: f.Get("fee"), Arrive: f.Get("arrive"), VenueName: f.Get("venue"),
 			Address: f.Get("address"), MapURL: f.Get("map"), BookingURL: f.Get("booking"), DefaultRoom: f.Get("room"),
+			Prompt: f.Get("upload_prompt"),
 		}
 		v.Weekday, _ = strconv.Atoi(f.Get("weekday"))
 		a.render(w, http.StatusUnprocessableEntity, ui.AdminSettingsPage(a.site, v, "", string(bad)))
@@ -403,6 +415,7 @@ func parseSettings(r *http.Request) (dbsqlc.UpdateSettingsParams, error) {
 		func() (err error) { p.DefaultRoom, err = text(r, "room", "Default room", true); return err },
 		func() (err error) { p.MapUrl, err = link(r, "map", "Map link"); return err },
 		func() (err error) { p.BookingUrl, err = link(r, "booking", "Booking link"); return err },
+		func() (err error) { p.UploadPrompt, err = prompt(r); return err },
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {
@@ -411,6 +424,24 @@ func parseSettings(r *http.Request) (dbsqlc.UpdateSettingsParams, error) {
 	}
 
 	return p, nil
+}
+
+// maxPrompt bounds the upload prompt, which is longer than other free text.
+const maxPrompt = 4000
+
+// prompt is multiline text: the only control characters kept are newlines
+// and tabs, and a browser's CRLF becomes LF.
+func prompt(r *http.Request) (string, error) {
+	v := strings.TrimSpace(strings.ReplaceAll(r.PostForm.Get("upload_prompt"), "\r\n", "\n"))
+
+	switch {
+	case !utf8.ValidString(v) || strings.ContainsFunc(v, func(c rune) bool { return unicode.IsControl(c) && c != '\n' && c != '\t' }):
+		return "", inputError("Upload prompt has characters that cannot be shown.")
+	case utf8.RuneCountInString(v) > maxPrompt:
+		return "", inputError(fmt.Sprintf("Upload prompt is longer than %d characters.", maxPrompt))
+	}
+
+	return v, nil
 }
 
 // --- nights ---
@@ -426,8 +457,10 @@ func (a *Admin) date(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return t.Format(time.DateOnly), true
 }
 
-func (a *Admin) nightView(ctx context.Context, date string) (ui.AdminNight, error) {
+func (a *Admin) nightView(r *http.Request, date string) (ui.AdminNight, error) {
 	var v ui.AdminNight
+
+	ctx := r.Context()
 
 	err := a.db.Read(ctx, func(q *dbsqlc.Queries) error {
 		st, err := q.GetSettings(ctx)
@@ -437,6 +470,16 @@ func (a *Admin) nightView(ctx context.Context, date string) (ui.AdminNight, erro
 
 		today := quiz.Today(a.now())
 		v = ui.AdminNight{Date: date, Today: date == today, Future: date > today, Defaults: st.StartTime + ", " + st.DefaultRoom}
+		v.Prompt = strings.NewReplacer("{admin}", adminOrigin(r), "{base}", a.site.BaseURL, "{date}", date).Replace(st.UploadPrompt)
+
+		teams, err := q.ListTeams(ctx)
+		if err != nil {
+			return err
+		}
+
+		for _, t := range teams {
+			v.Scores.Teams = append(v.Scores.Teams, ui.TeamChoice{ID: t.ID, Name: t.Name})
+		}
 
 		n, err := q.GetNight(ctx, date)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -453,6 +496,10 @@ func (a *Admin) nightView(ctx context.Context, date string) (ui.AdminNight, erro
 		v.PlayedVenue, v.PlayedRoom, v.PlayedTime = n.PlayedVenue.String, n.PlayedRoom.String, n.PlayedTime.String
 		v.Tiebreak = n.TiebreakTeamID.Int64
 
+		if err := storedScores(ctx, q, n, &v.Scores); err != nil {
+			return err
+		}
+
 		results, err := q.ListNightResults(ctx, date)
 		if err != nil {
 			return err
@@ -462,7 +509,7 @@ func (a *Admin) nightView(ctx context.Context, date string) (ui.AdminNight, erro
 
 		nr := make([]quiz.Result, 0, len(results))
 		for _, r := range results {
-			nr = append(nr, quiz.Result{TeamID: r.TeamID, Team: r.TeamName, Half: r.Halfpoints, Big: r.BigTeam != 0})
+			nr = append(nr, quiz.Result{TeamID: r.TeamID, Team: r.TeamName, Tenths: r.Tenths, Big: r.BigTeam != 0})
 		}
 
 		if leaders := quiz.Leaders(nr); len(leaders) > 1 {
@@ -487,6 +534,15 @@ func (a *Admin) nightView(ctx context.Context, date string) (ui.AdminNight, erro
 		return nil
 	})
 
+	if len(v.Scores.Caps) == 0 && len(v.Scores.Rows) == 0 {
+		v.Scores.Caps = make([]string, defaultRounds)
+	}
+
+	v.Scores.Blank = blankRows
+	if len(v.Scores.Rows) == 0 {
+		v.Scores.Blank = defaultRows
+	}
+
 	return v, err
 }
 
@@ -496,11 +552,23 @@ func (a *Admin) night(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	v, err := a.nightView(r.Context(), date)
+	v, err := a.nightView(r, date)
 	if err != nil {
 		a.fail(w, r, err)
 
 		return
+	}
+
+	// More rounds and rows only: fewer would hide scores that saving then
+	// drops.
+	if k, err := strconv.Atoi(r.URL.Query().Get("rounds")); err == nil && k <= maxRounds {
+		for len(v.Scores.Caps) < k {
+			v.Scores.Caps = append(v.Scores.Caps, "")
+		}
+	}
+
+	if k, err := strconv.Atoi(r.URL.Query().Get("rows")); err == nil && k <= maxRows {
+		v.Scores.Blank = max(v.Scores.Blank, k-len(v.Scores.Rows))
 	}
 
 	a.render(w, http.StatusOK, ui.AdminNightPage(a.site, v, flash(r), ""))
@@ -522,6 +590,31 @@ func typed(v *ui.AdminNight, r *http.Request) {
 		}
 	case "played":
 		v.PlayedVenue, v.PlayedRoom, v.PlayedTime = f.Get("venue"), f.Get("room"), f.Get("time")
+	case "scores":
+		rows, _ := formCount(f, "rows", maxRows)
+		rounds, _ := formCount(f, "rounds", maxRounds)
+		v.Scores.Version, v.Scores.Caps, v.Scores.Rows = f.Get("version"), make([]string, rounds), nil
+
+		for k := range rounds {
+			v.Scores.Caps[k] = f.Get("cap-" + strconv.Itoa(k+1))
+		}
+
+		for i := range rows {
+			n := strconv.Itoa(i)
+			row := ui.ScoreRow{Name: f.Get("name" + n), Team: f.Get("team" + n), Players: f.Get("players" + n), Total: f.Get("total" + n)}
+			empty := row.Name+row.Team+row.Players+row.Total == ""
+
+			for k := range rounds {
+				s := f.Get("r" + n + "-" + strconv.Itoa(k+1))
+				row.Rounds = append(row.Rounds, s)
+				empty = empty && s == ""
+			}
+
+			// The page adds blank rows again.
+			if !empty {
+				v.Scores.Rows = append(v.Scores.Rows, row)
+			}
+		}
 	}
 }
 
@@ -562,7 +655,7 @@ func (a *Admin) writeNight(w http.ResponseWriter, r *http.Request, create bool, 
 
 	var bad inputError
 	if errors.As(err, &bad) {
-		v, verr := a.nightView(ctx, date)
+		v, verr := a.nightView(r, date)
 		if verr != nil {
 			a.fail(w, r, verr)
 
@@ -744,7 +837,7 @@ func leaders(ctx context.Context, q *dbsqlc.Queries, date string) ([]int64, erro
 
 	rs := make([]quiz.Result, 0, len(rows))
 	for _, r := range rows {
-		rs = append(rs, quiz.Result{TeamID: r.TeamID, Half: r.Halfpoints, Big: r.BigTeam != 0})
+		rs = append(rs, quiz.Result{TeamID: r.TeamID, Tenths: r.Tenths, Big: r.BigTeam != 0})
 	}
 
 	return quiz.Leaders(rs), nil
@@ -881,7 +974,7 @@ func (a *Admin) deleteNight(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := confirmed(r, "confirm-night"); err != nil {
-		v, verr := a.nightView(r.Context(), date)
+		v, verr := a.nightView(r, date)
 		if verr != nil {
 			a.fail(w, r, verr)
 
@@ -902,4 +995,501 @@ func (a *Admin) deleteNight(w http.ResponseWriter, r *http.Request) {
 	a.audit(r, "delete night")
 	a.changed()
 	htmx.Redirect(w, r, "/admin/?saved=1")
+}
+
+// --- scores ---
+
+const (
+	// defaultRounds is shown for a night with no scores yet; the Rounds
+	// field shows more.
+	defaultRounds = 8
+	maxRounds     = quiz.MaxRounds
+	maxRows       = 200
+	// blankRows follow a night's stored rows; a night with none gets
+	// defaultRows, enough for a whole quiz typed by hand.
+	blankRows   = 3
+	defaultRows = 30
+)
+
+// storedScores fills the editor with the night's caps and results.
+func storedScores(ctx context.Context, q *dbsqlc.Queries, n dbsqlc.Night, s *ui.AdminScores) error {
+	s.Version = n.Version
+
+	caps, err := tenths(n.RoundCaps)
+	if err != nil {
+		return err
+	}
+
+	for _, c := range caps {
+		s.Caps = append(s.Caps, decimal(c))
+	}
+
+	results, err := q.ListNightResultsFull(ctx, n.Date)
+	if err != nil {
+		return err
+	}
+
+	for _, r := range results {
+		row := ui.ScoreRow{Name: r.RawName, Team: strconv.FormatInt(r.TeamID, 10)}
+		if r.Players.Valid {
+			row.Players = strconv.FormatInt(r.Players.Int64, 10)
+		}
+
+		if !r.Rounds.Valid {
+			row.Total = decimal(r.Tenths)
+		} else {
+			var rounds []*int64
+			if err := json.Unmarshal([]byte(r.Rounds.String), &rounds); err != nil {
+				return err
+			}
+
+			for _, t := range rounds {
+				var v string
+				if t != nil {
+					v = decimal(*t)
+				}
+
+				row.Rounds = append(row.Rounds, v)
+			}
+
+			for len(s.Caps) < len(rounds) {
+				s.Caps = append(s.Caps, "")
+			}
+		}
+
+		s.Rows = append(s.Rows, row)
+	}
+
+	return nil
+}
+
+func decimal(tenths int64) string { return strconv.FormatFloat(float64(tenths)/10, 'f', -1, 64) }
+
+// saveScores saves the editor through applyUpload, so it meets every check
+// an upload does.
+func (a *Admin) saveScores(w http.ResponseWriter, r *http.Request) {
+	date, ok := a.date(w, r)
+	if !ok {
+		return
+	}
+
+	ctx := r.Context()
+
+	var rep Report
+
+	u, err := parseScores(r)
+	if err == nil {
+		err = a.db.InTx(ctx, func(q *dbsqlc.Queries) error {
+			var err error
+			rep, err = a.applyUpload(ctx, q, date, u, false)
+
+			return err
+		})
+	}
+
+	var bad inputError
+
+	switch {
+	case errors.As(err, &bad):
+		a.refuseScores(w, r, date, string(bad), nil)
+	case errors.Is(err, errStale):
+		a.refuseScores(w, r, date, "The night changed; reload the page.", nil)
+	case errors.Is(err, errNotPlayed):
+		a.refuseScores(w, r, date, "A night gets scores on its date or later, and a cancelled night none.", nil)
+	case errors.Is(err, errDiscard):
+		a.refuseScores(w, r, date, "Nothing was saved.", rep.Errors)
+	case err != nil:
+		a.fail(w, r, err)
+	default:
+		a.audit(r, "scores")
+		a.changed()
+		htmx.Redirect(w, r, "/admin/nights/"+date+"?saved=1")
+	}
+}
+
+// refuseScores shows the page again with what was typed, each problem
+// beside its row and the rest in msg.
+func (a *Admin) refuseScores(w http.ResponseWriter, r *http.Request, date, msg string, problems []quiz.Problem) {
+	v, err := a.nightView(r, date)
+	if err != nil {
+		a.fail(w, r, err)
+
+		return
+	}
+
+	typed(&v, r)
+
+	// Problems count rows from 1 and skip the nameless ones, as parseScores does.
+	byRow := map[int]int{}
+	for i, row := range v.Scores.Rows {
+		if strings.TrimSpace(row.Name) != "" {
+			byRow[len(byRow)+1] = i
+		}
+	}
+
+	notes := []string{msg}
+
+	for _, p := range problems {
+		if i, ok := byRow[p.Row]; ok {
+			v.Scores.Rows[i].Problems = append(v.Scores.Rows[i].Problems, problemText(p))
+		} else {
+			notes = append(notes, problemText(p))
+		}
+	}
+
+	a.render(w, http.StatusUnprocessableEntity, ui.AdminNightPage(a.site, v, "", strings.Join(notes, " ")))
+}
+
+func problemText(p quiz.Problem) string {
+	switch p.Code {
+	case "no_teams":
+		return "Enter at least one team."
+	case "empty_name":
+		return "The name is empty."
+	case "unknown_team":
+		return "The picked team does not exist."
+	case "unmatched_name":
+		return "No team has this name. Pick the team, or New team."
+	case "duplicate_team":
+		return "This team is on the sheet twice, or another team has this name."
+	case "bad_players":
+		return "Players must be a whole number."
+	case "total_with_scores":
+		return "Give round scores or a total, not both."
+	case "no_scores":
+		return "There is no score."
+	case "bad_score":
+		if p.Round > 0 {
+			return fmt.Sprintf("Round %d: a score is 0 to %d, with at most one decimal.", p.Round, quiz.MaxPoints)
+		}
+
+		return fmt.Sprintf("A score is 0 to %d per round, with at most one decimal.", quiz.MaxPoints)
+	case "tiebreak_needed":
+		return "This published night would have a tie for first with no winner. Unpublish it first."
+	}
+
+	return p.Code
+}
+
+// score is a plain decimal, comma or point; Plan checks the rest.
+var score = regexp.MustCompile(`^[0-9]{1,5}([.,][0-9]+)?$`)
+
+// parseScores reads the editor into an upload. A row without a name is
+// skipped: that is how a team is removed.
+func parseScores(r *http.Request) (quiz.Upload, error) {
+	f := r.PostForm
+	u := quiz.Upload{Version: f.Get("version")}
+
+	rows, err := formCount(f, "rows", maxRows)
+	if err != nil {
+		return u, err
+	}
+
+	rounds, err := formCount(f, "rounds", maxRounds)
+	if err != nil {
+		return u, err
+	}
+
+	if rounds > 0 {
+		c := quiz.Config{Rounds: rounds, RoundMaxPoints: map[string]int{}}
+
+		for k := 1; k <= rounds; k++ {
+			s := strings.TrimSpace(f.Get("cap-" + strconv.Itoa(k)))
+			if s == "" {
+				continue
+			}
+
+			p, err := strconv.Atoi(s)
+			if err != nil || p < 1 || p > quiz.MaxPoints {
+				return u, inputError(fmt.Sprintf("Round %d: the maximum must be a whole number of points.", k))
+			}
+
+			c.RoundMaxPoints[strconv.Itoa(k)] = p
+		}
+
+		u.Config = &c
+	}
+
+	// number reads a score field; empty is nil.
+	number := func(name, where string) (p *float64, err error) {
+		s := strings.TrimSpace(f.Get(name))
+		if s != "" && !score.MatchString(s) {
+			err = inputError(fmt.Sprintf("%s: %q is not a score.", where, s))
+		} else if s != "" {
+			v, _ := strconv.ParseFloat(strings.Replace(s, ",", ".", 1), 64)
+			p = &v
+		}
+
+		return p, err
+	}
+
+	for i := range rows {
+		n := strconv.Itoa(i)
+
+		name, err := text(r, "name"+n, "Row "+strconv.Itoa(i+1)+" name", false)
+		if err != nil {
+			return u, err
+		}
+
+		if name == "" {
+			continue
+		}
+
+		t := quiz.UploadTeam{Name: name, Players: quiz.Players(strings.TrimSpace(f.Get("players" + n))), Scores: map[string]float64{}}
+
+		for k := 1; k <= rounds; k++ {
+			p, err := number("r"+n+"-"+strconv.Itoa(k), fmt.Sprintf("%s, round %d", name, k))
+			if err != nil {
+				return u, err
+			}
+
+			if p != nil {
+				t.Scores[strconv.Itoa(k)] = *p
+			}
+		}
+
+		if t.Total, err = number("total"+n, name+", total"); err != nil {
+			return u, err
+		}
+
+		switch pick := f.Get("team" + n); pick {
+		case "":
+		case "new":
+			t.Match = &quiz.Match{New: true}
+		default:
+			id, err := strconv.ParseInt(pick, 10, 64)
+			if err != nil {
+				return u, inputError("Pick a team for " + name + ".")
+			}
+
+			t.Match = &quiz.Match{TeamID: id}
+		}
+
+		u.Teams = append(u.Teams, t)
+	}
+
+	return u, nil
+}
+
+// formCount reads a count the page wrote, bounded so a forged form cannot
+// make the server loop.
+func formCount(f url.Values, name string, most int) (int, error) {
+	n, err := strconv.Atoi(f.Get(name))
+	if err != nil || n < 0 || n > most {
+		return 0, inputError("The form could not be read; reload the page.")
+	}
+
+	return n, nil
+}
+
+// --- teams ---
+
+func (a *Admin) teams(w http.ResponseWriter, r *http.Request) {
+	a.teamsPage(w, r, http.StatusOK, flash(r), "")
+}
+
+func (a *Admin) teamsPage(w http.ResponseWriter, r *http.Request, status int, flash, problem string) {
+	list, err := a.listTeams(r.Context())
+	if err != nil {
+		a.fail(w, r, err)
+
+		return
+	}
+
+	teams := make([]ui.AdminTeam, 0, len(list))
+	for _, t := range list {
+		teams = append(teams, ui.AdminTeam{ID: t.ID, Name: t.Name, Aliases: t.Aliases, Nights: t.Nights, LastPlayed: t.LastPlayed})
+	}
+
+	a.render(w, status, ui.AdminTeamsPage(a.site, teams, flash, problem))
+}
+
+var errNoTeam = inputError("There is no such team.")
+
+// writeTeam runs fn on an existing team in one transaction, then answers:
+// back to the list, or the list again with the problem.
+func (a *Admin) writeTeam(w http.ResponseWriter, r *http.Request, fn func(ctx context.Context, q *dbsqlc.Queries, team dbsqlc.Team) error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+
+		return
+	}
+
+	ctx := r.Context()
+
+	err = a.db.InTx(ctx, func(q *dbsqlc.Queries) error {
+		team, err := q.GetTeam(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNoTeam
+		}
+
+		if err != nil {
+			return err
+		}
+
+		if err := fn(ctx, q, team); err != nil {
+			return err
+		}
+
+		// A dry run approved before may now match its names differently.
+		return q.RenewVersions(ctx)
+	})
+
+	var bad inputError
+	if errors.As(err, &bad) {
+		a.teamsPage(w, r, http.StatusUnprocessableEntity, "", string(bad))
+
+		return
+	}
+
+	if err != nil {
+		a.fail(w, r, err)
+
+		return
+	}
+
+	a.audit(r, r.PostForm.Get("form"))
+	a.changed()
+	htmx.Redirect(w, r, "/admin/teams?saved=1")
+}
+
+// claimable refuses a key that already names or matches another team: two
+// teams answering to one spelling would make matching a guess.
+func claimable(ctx context.Context, q *dbsqlc.Queries, id int64, key string) error {
+	t, err := q.GetTeamByKey(ctx, key)
+	if err == nil && t.ID != id {
+		return inputError("Another team is called " + t.Name + ".")
+	}
+
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+
+	al, err := q.GetAlias(ctx, key)
+	if err == nil && al.TeamID != id {
+		return inputError("Another team already answers to " + key + ".")
+	}
+
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+
+	return nil
+}
+
+func (a *Admin) renameTeam(w http.ResponseWriter, r *http.Request) {
+	a.writeTeam(w, r, func(ctx context.Context, q *dbsqlc.Queries, team dbsqlc.Team) error {
+		name, err := text(r, "name", "Name", true)
+		if err != nil {
+			return err
+		}
+
+		key := quiz.Key(name)
+		if err := claimable(ctx, q, team.ID, key); err != nil {
+			return err
+		}
+
+		// The new name may have been an alias; it needs none now.
+		if err := q.DeleteAlias(ctx, dbsqlc.DeleteAliasParams{Spelling: key, TeamID: team.ID}); err != nil {
+			return err
+		}
+
+		if err := q.RenameTeam(ctx, dbsqlc.RenameTeamParams{Name: name, NameKey: key, ID: team.ID}); err != nil {
+			return err
+		}
+
+		if key == team.NameKey {
+			return nil
+		}
+
+		// Sheets with the old name keep matching.
+		return q.InsertAlias(ctx, dbsqlc.InsertAliasParams{Spelling: team.NameKey, TeamID: team.ID})
+	})
+}
+
+func (a *Admin) addAlias(w http.ResponseWriter, r *http.Request) {
+	a.writeTeam(w, r, func(ctx context.Context, q *dbsqlc.Queries, team dbsqlc.Team) error {
+		s, err := text(r, "spelling", "Spelling", true)
+		if err != nil {
+			return err
+		}
+
+		key := quiz.Key(s)
+		if key == team.NameKey {
+			return inputError(team.Name + " already matches " + s + " by its name.")
+		}
+
+		if err := claimable(ctx, q, team.ID, key); err != nil {
+			return err
+		}
+
+		return q.InsertAlias(ctx, dbsqlc.InsertAliasParams{Spelling: key, TeamID: team.ID})
+	})
+}
+
+func (a *Admin) removeAlias(w http.ResponseWriter, r *http.Request) {
+	a.writeTeam(w, r, func(ctx context.Context, q *dbsqlc.Queries, team dbsqlc.Team) error {
+		// The stored spelling, as the page wrote it.
+		return q.DeleteAlias(ctx, dbsqlc.DeleteAliasParams{Spelling: r.PostForm.Get("spelling"), TeamID: team.ID})
+	})
+}
+
+// mergeTeam folds the team from into this one: its results, aliases and
+// tie-break wins move over and its name becomes an alias.
+func (a *Admin) mergeTeam(w http.ResponseWriter, r *http.Request) {
+	a.writeTeam(w, r, func(ctx context.Context, q *dbsqlc.Queries, into dbsqlc.Team) error {
+		id, err := strconv.ParseInt(strings.TrimSpace(r.PostForm.Get("from")), 10, 64)
+		if err != nil {
+			return inputError("Pick the team to merge into " + into.Name + ".")
+		}
+
+		if id == into.ID {
+			return inputError("A team cannot be merged into itself.")
+		}
+
+		from, err := q.GetTeam(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNoTeam
+		}
+
+		if err != nil {
+			return err
+		}
+
+		// A mistyped number would fold in an unrelated team, for good.
+		if r.PostForm.Get("confirm") != "1" {
+			return inputError("Tick the box to merge " + from.Name + " into " + into.Name + ".")
+		}
+
+		shared, err := q.SharedNights(ctx, dbsqlc.SharedNightsParams{One: into.ID, Other: from.ID})
+		if err != nil {
+			return err
+		}
+
+		if len(shared) > 0 {
+			return inputError(from.Name + " and " + into.Name + " both played on " + strings.Join(shared, ", ") +
+				". Fix the scores of those nights first.")
+		}
+
+		ids := func(id int64) sql.NullInt64 { return sql.NullInt64{Int64: id, Valid: true} }
+		steps := []func() error{
+			func() error { return q.MoveResults(ctx, dbsqlc.MoveResultsParams{Into: into.ID, From: from.ID}) },
+			func() error { return q.MoveAliases(ctx, dbsqlc.MoveAliasesParams{Into: into.ID, From: from.ID}) },
+			func() error {
+				return q.MoveTiebreak(ctx, dbsqlc.MoveTiebreakParams{Into: ids(into.ID), From: ids(from.ID)})
+			},
+			func() error { return q.DeleteTeam(ctx, from.ID) },
+			func() error {
+				return q.InsertAlias(ctx, dbsqlc.InsertAliasParams{Spelling: from.NameKey, TeamID: into.ID})
+			},
+		}
+		for _, step := range steps {
+			if err := step(); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
 }

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ type AdminSettings struct {
 	MapURL      string
 	BookingURL  string
 	DefaultRoom string
+	Prompt      string
 }
 
 // AdminNightRow is a night in the admin list.
@@ -61,9 +63,38 @@ type AdminNight struct {
 	Theme      string
 	Playlist   string
 	Tracks     [10]Track
+
+	// Prompt is the upload prompt with this night filled in; empty hides it.
+	Prompt string
+
+	Scores AdminScores
+}
+
+// AdminScores is the scores editor, as stored or as typed.
+type AdminScores struct {
+	Version string
+	// Caps is points per round; its length is the number of rounds shown.
+	Caps []string
+	Rows []ScoreRow
+	// Blank is how many empty rows follow Rows.
+	Blank int
+	Teams []TeamChoice
+}
+
+// ScoreRow is one team's line in the scores editor.
+type ScoreRow struct {
+	Name    string
+	Team    string // a team id, "new", or "" to match by name
+	Players string
+	Rounds  []string
+	Total   string
+	// Problems are why a save was refused, shown under the row.
+	Problems []string
 }
 
 const inputClass = "min-h-11 w-full min-w-0 rounded-lg border-[1.5px] border-muted bg-white px-3 text-base"
+
+const textareaClass = inputClass + " py-2"
 
 // AdminPage wraps an admin body: no analytics, never indexed.
 func AdminPage(site Site, title, flash, problem string, body ...elem.Node) *elem.Element {
@@ -84,6 +115,7 @@ func AdminPage(site Site, title, flash, problem string, body ...elem.Node) *elem
 			elem.Title(nil, elem.Text(title+" | Admin | "+SiteName)),
 			elem.Link(attrs.Props{attrs.Rel: "icon", attrs.Href: site.Assets.URL("favicon.svg"), attrs.Type: "image/svg+xml"}),
 			elem.Link(attrs.Props{attrs.Rel: "stylesheet", attrs.Href: site.Assets.URL("site.css")}),
+			elem.Script(attrs.Props{attrs.Src: site.Assets.URL("copy.js"), attrs.Defer: "true"}),
 		),
 		elem.Body(attrs.Props{attrs.Class: "min-h-screen antialiased"},
 			elem.Header(attrs.Props{attrs.Class: "mx-auto flex max-w-[860px] flex-wrap items-center justify-between gap-4 px-4 py-4"},
@@ -91,6 +123,7 @@ func AdminPage(site Site, title, flash, problem string, body ...elem.Node) *elem
 					logo(), elem.Text("Admin")),
 				elem.Nav(attrs.Props{attrs.AriaLabel: "Admin", attrs.Class: "-mx-3 flex flex-wrap text-[15px]"},
 					elem.A(attrs.Props{attrs.Href: "/admin/", attrs.Class: "p-3 text-ink"}, elem.Text("Nights")),
+					elem.A(attrs.Props{attrs.Href: "/admin/teams", attrs.Class: "p-3 text-ink"}, elem.Text("Teams")),
 					elem.A(attrs.Props{attrs.Href: "/admin/settings", attrs.Class: "p-3 text-ink"}, elem.Text("Settings")),
 				),
 			),
@@ -137,7 +170,7 @@ func form(action, name string, children ...elem.Node) elem.Node {
 }
 
 func section(title string, children ...elem.Node) elem.Node {
-	return elem.Section(attrs.Props{attrs.Class: "flex flex-col gap-3"},
+	return elem.Section(attrs.Props{attrs.Class: stackClass},
 		append([]elem.Node{elem.H2(attrs.Props{attrs.Class: "font-display m-0 text-2xl font-medium"}, elem.Text(title))}, children...)...)
 }
 
@@ -163,13 +196,17 @@ func AdminSettingsPage(site Site, s AdminSettings, flash, problem string) *elem.
 				elem.Text("Quiz day"),
 				elem.Select(attrs.Props{attrs.Name: "weekday", attrs.ID: "weekday", attrs.Class: inputClass}, days...)),
 			field("Start time", "start", s.Start, attrs.Props{attrs.Type: "time"}),
-			field("Price per person (€)", "fee", s.Fee, attrs.Props{"inputmode": "decimal"}),
+			field("Price per person (€)", "fee", s.Fee, attrs.Props{inputMode: "decimal"}),
 			field("Arrival note", "arrive", s.Arrive, nil),
 			field("Venue name", "venue", s.VenueName, nil),
 			field("Address (street, town)", "address", s.Address, nil),
 			field("Default room", "room", s.DefaultRoom, nil),
 			field("Map link", "map", s.MapURL, attrs.Props{attrs.Type: "url"}),
 			field("Booking link", "booking", s.BookingURL, attrs.Props{attrs.Type: "url"}),
+			elem.Label(attrs.Props{attrs.For: "upload_prompt", attrs.Class: "flex min-w-0 flex-col gap-1 text-sm font-medium"},
+				elem.Text("Upload prompt"),
+				elem.Textarea(attrs.Props{attrs.Name: "upload_prompt", attrs.ID: "upload_prompt", attrs.Rows: "12", attrs.Class: textareaClass}, elem.Text(s.Prompt))),
+			note("Shown on each night's page to paste into an LLM agent with the score file. {admin} becomes the admin address, {base} the public site address, {date} the night's date."),
 			submit("Save settings"),
 		),
 	)
@@ -217,12 +254,94 @@ func AdminIndexPage(site Site, coming, recent []AdminNightRow, flash string) *el
 	)
 }
 
+// AdminTeam is a team on the teams page.
+type AdminTeam struct {
+	ID         int64
+	Name       string
+	Aliases    []string
+	Nights     int64
+	LastPlayed string
+}
+
+// AdminTeamsPage renames teams, edits the spellings they answer to, and
+// merges two that are one.
+func AdminTeamsPage(site Site, teams []AdminTeam, flash, problem string) *elem.Element {
+	ids := make([]elem.Node, 0, len(teams))
+	items := make([]elem.Node, 0, len(teams))
+
+	for _, t := range teams {
+		id := strconv.FormatInt(t.ID, 10)
+		base := "/admin/teams/" + id
+		ids = append(ids, elem.Option(attrs.Props{attrs.Value: id}, elem.Text(t.Name)))
+
+		summary := []string{t.Name, "number " + id, plural(int(t.Nights), "night", "nights")}
+		if t.LastPlayed != "" {
+			summary = append(summary, "last "+t.LastPlayed)
+		}
+
+		spellings := make([]elem.Node, 0, len(t.Aliases))
+		for _, s := range t.Aliases {
+			spellings = append(spellings, elem.Li(nil,
+				elem.Form(attrs.Props{attrs.Method: "post", attrs.Action: base + "/unalias", attrs.Class: "flex flex-wrap items-center gap-3"},
+					hidden("form", "unalias"), hidden("spelling", s),
+					elem.Span(nil, elem.Text(s)),
+					elem.Button(attrs.Props{attrs.Type: "submit", attrs.AriaLabel: "Remove " + s, attrs.Class: "min-h-11 px-3 text-ink underline"}, elem.Text("Remove")),
+				)))
+		}
+
+		items = append(items, elem.Details(attrs.Props{attrs.Class: "rounded-2xl border-[1.5px] border-line bg-white p-5"},
+			elem.Summary(attrs.Props{attrs.Class: "min-h-11 cursor-pointer font-semibold"}, elem.Text(strings.Join(summary, " · "))),
+			elem.Div(attrs.Props{attrs.Class: "mt-4 flex flex-col gap-4"},
+				form(base+"/rename", "rename",
+					note("The old name stays as a spelling, so sheets that use it still match."),
+					field("Name", "name", t.Name, attrs.Props{attrs.ID: "name-" + id}),
+					submit("Rename"),
+				),
+				note("Other spellings that are this team. Case does not matter."),
+				elem.Ul(attrs.Props{attrs.Class: "m-0 list-none divide-y divide-line-soft p-0"}, spellings...),
+				form(base+"/alias", "alias",
+					field("New spelling", "spelling", "", attrs.Props{attrs.ID: "spelling-" + id}),
+					submit("Add spelling"),
+				),
+				form(base+"/merge", "merge",
+					note("For two teams that are really one: the other team's scores, spellings and tie-break wins move to "+t.Name+", and it is deleted."),
+					field("Number of the team to merge into this one", "from", "", attrs.Props{attrs.ID: "from-" + id, attrs.List: "team-ids", inputMode: "numeric"}),
+					elem.Label(attrs.Props{attrs.For: "confirm-" + id, attrs.Class: "flex min-h-11 items-center gap-3 text-base"},
+						elem.Input(attrs.Props{attrs.Type: "checkbox", attrs.Name: "confirm", attrs.ID: "confirm-" + id, attrs.Value: "1", attrs.Class: "size-5"}),
+						elem.Text("Yes, merge it into "+t.Name+". This cannot be undone.")),
+					submit("Merge"),
+				),
+			),
+		))
+	}
+
+	if len(items) == 0 {
+		items = append(items, elem.P(attrs.Props{attrs.Class: "m-0 text-muted"}, elem.Text("None.")))
+	}
+
+	return AdminPage(site, "Teams", flash, problem,
+		elem.Datalist(attrs.Props{attrs.ID: "team-ids"}, ids...),
+		elem.Div(attrs.Props{attrs.Class: stackClass}, items...))
+}
+
 // AdminNightPage edits one night.
 func AdminNightPage(site Site, n AdminNight, flash, problem string) *elem.Element {
 	base := "/admin/nights/" + n.Date
 
 	body := []elem.Node{
 		section("Publish", form(base+"/publish", "publish", publishControls(n)...)),
+	}
+
+	if n.Prompt != "" {
+		body = append(body, section("Upload scores",
+			note("Paste this into an LLM agent together with the score file."),
+			elem.Textarea(attrs.Props{attrs.ID: "prompt", attrs.Readonly: "true", attrs.Rows: "12", attrs.AriaLabel: "Upload prompt", attrs.Class: textareaClass}, elem.Text(n.Prompt)),
+			elem.Button(attrs.Props{attrs.Type: "button", "data-copy": "prompt", attrs.Class: "min-h-11 self-start rounded-full bg-ink px-6 font-semibold text-paper"}, elem.Text("Copy prompt")),
+		))
+	}
+
+	if !n.Future && !n.Cancelled {
+		body = append(body, section("Scores", scoresForms(base, n.Scores)...))
 	}
 
 	if len(n.Tied) > 1 {
@@ -301,6 +420,105 @@ func tiebreak(base string, n AdminNight) elem.Node {
 			elem.Select(attrs.Props{attrs.Name: "team", attrs.ID: "team", attrs.Class: inputClass}, opts...)),
 		submit("Save winner"),
 	)
+}
+
+const cellClass = "min-h-11 w-16 rounded-lg border-[1.5px] border-muted bg-white px-2 text-base"
+
+// scoresForms are the round count, which only changes what is shown, and
+// the table that saves the night's scores the way an upload does.
+func scoresForms(base string, s AdminScores) []elem.Node {
+	input := func(name, value, label, class string, extra attrs.Props) elem.Node {
+		p := attrs.Props{attrs.Type: "text", attrs.Name: name, attrs.Value: value, attrs.AriaLabel: label, attrs.Class: class}
+		for k, v := range extra {
+			p[k] = v
+		}
+
+		return elem.Td(attrs.Props{attrs.Class: "p-1"}, elem.Input(p))
+	}
+	number := attrs.Props{inputMode: "decimal"}
+	th := func(text string) elem.Node {
+		return elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "p-1 font-medium"}, elem.Text(text))
+	}
+
+	cols := 4 + len(s.Caps)
+	head := append(make([]elem.Node, 0, cols), th("Name"), th("Team"), th("Players"))
+	caps := append(make([]elem.Node, 0, cols), elem.Td(attrs.Props{"colspan": "3", attrs.Class: "p-1 text-right"}, elem.Text("Maximum per round")))
+
+	for k, c := range s.Caps {
+		round := strconv.Itoa(k + 1)
+		head = append(head, th(round))
+		caps = append(caps, input("cap-"+round, c, "Round "+round+" maximum", cellClass, attrs.Props{inputMode: "numeric", attrs.Placeholder: "10"}))
+	}
+
+	head = append(head, th("Total"))
+	rows := []elem.Node{elem.Tr(nil, head...), elem.Tr(nil, caps...)}
+
+	for i, r := range append(slices.Clone(s.Rows), make([]ScoreRow, s.Blank)...) {
+		n := strconv.Itoa(i)
+		label := "Row " + strconv.Itoa(i+1)
+
+		opt := func(value, text string) elem.Node {
+			p := attrs.Props{attrs.Value: value}
+			if value == r.Team {
+				p[attrs.Selected] = "true"
+			}
+
+			return elem.Option(p, elem.Text(text))
+		}
+
+		opts := append(make([]elem.Node, 0, 2+len(s.Teams)), opt("", "Match by name"), opt("new", "New team"))
+		for _, t := range s.Teams {
+			opts = append(opts, opt(strconv.FormatInt(t.ID, 10), t.Name))
+		}
+
+		cells := append(make([]elem.Node, 0, cols),
+			input("name"+n, r.Name, label+" name", inputClass+" min-w-40", attrs.Props{attrs.List: "team-names"}),
+			elem.Td(attrs.Props{attrs.Class: "p-1"}, elem.Select(attrs.Props{attrs.Name: "team" + n, attrs.AriaLabel: label + " team", attrs.Class: inputClass + " min-w-40"}, opts...)),
+			input("players"+n, r.Players, label+" players", cellClass, attrs.Props{inputMode: "numeric"}),
+		)
+
+		for k := range s.Caps {
+			var v string
+			if k < len(r.Rounds) {
+				v = r.Rounds[k]
+			}
+
+			round := strconv.Itoa(k + 1)
+			cells = append(cells, input("r"+n+"-"+round, v, label+" round "+round, cellClass, number))
+		}
+
+		cells = append(cells, input("total"+n, r.Total, label+" total", cellClass, number))
+		rows = append(rows, elem.Tr(nil, cells...))
+
+		if len(r.Problems) > 0 {
+			rows = append(rows, elem.Tr(nil, elem.Td(attrs.Props{"colspan": strconv.Itoa(cols), attrs.Role: "alert", attrs.Class: "p-1 text-red"},
+				elem.Text(label+": "+strings.Join(r.Problems, " ")))))
+		}
+	}
+
+	names := make([]elem.Node, 0, len(s.Teams))
+	for _, t := range s.Teams {
+		names = append(names, elem.Option(attrs.Props{attrs.Value: t.Name}, elem.Text("")))
+	}
+
+	return []elem.Node{
+		elem.Form(attrs.Props{attrs.Method: "get", attrs.Action: base, attrs.Class: "flex flex-wrap items-end gap-3"},
+			field("Rounds", "rounds", strconv.Itoa(len(s.Caps)), attrs.Props{attrs.Type: "number", attrs.Min: strconv.Itoa(len(s.Caps))}),
+			field("Rows", "rows", strconv.Itoa(len(s.Rows)+s.Blank), attrs.Props{attrs.Type: "number", attrs.Min: strconv.Itoa(len(s.Rows) + s.Blank)}),
+			submit("Show"),
+		),
+		form(base+"/scores", "scores",
+			note("Saving replaces the night's scores, checked like an upload. Pick a team when a name is new or spelt differently. "+
+				"Clear a name to remove that team. Give round scores or a total, not both."),
+			hidden("version", s.Version),
+			hidden("rows", strconv.Itoa(len(s.Rows)+s.Blank)),
+			hidden("rounds", strconv.Itoa(len(s.Caps))),
+			elem.Div(attrs.Props{attrs.Class: "overflow-x-auto"},
+				elem.Table(attrs.Props{attrs.Class: "text-left text-sm"}, rows...)),
+			elem.Datalist(attrs.Props{attrs.ID: "team-names"}, names...),
+			submit("Save scores"),
+		),
+	}
 }
 
 func musicForm(base string, n AdminNight) elem.Node {

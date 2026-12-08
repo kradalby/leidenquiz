@@ -9,7 +9,8 @@ CREATE TABLE settings (
   venue_address TEXT NOT NULL,
   map_url TEXT NOT NULL,
   booking_url TEXT NOT NULL,
-  default_room TEXT NOT NULL
+  default_room TEXT NOT NULL,
+  upload_prompt TEXT NOT NULL DEFAULT ''
 ) STRICT;
 
 CREATE TABLE teams (
@@ -17,7 +18,8 @@ CREATE TABLE teams (
   -- review cannot land on a different team.
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
-  -- cases.Fold(norm.NFC(trim(name))): two teams never differ only by case.
+  -- quiz.Key: whitespace collapsed and trimmed, then cases.Fold, then NFC.
+  -- Two teams never differ only by case or spacing.
   name_key TEXT NOT NULL UNIQUE
 ) STRICT;
 
@@ -40,11 +42,14 @@ CREATE TABLE nights (
   version TEXT NOT NULL,
   tiebreak_team_id INTEGER REFERENCES teams (id),
   music_theme TEXT,
-  playlist_url TEXT
+  playlist_url TEXT,
+  -- JSON array of tenths: the most each round can score.
+  round_caps TEXT
 ) STRICT;
 
 CREATE TABLE team_aliases (
-  -- cases.Fold(norm.NFC(trim(raw))): exact spellings only, never fuzzy.
+  -- quiz.Key of the raw name, as name_key: exact spellings only, never
+  -- fuzzy.
   spelling TEXT PRIMARY KEY NOT NULL,
   team_id INTEGER NOT NULL REFERENCES teams (id) ON DELETE CASCADE
 ) STRICT;
@@ -52,10 +57,11 @@ CREATE TABLE team_aliases (
 CREATE TABLE results (
   date TEXT NOT NULL REFERENCES nights (date) ON DELETE CASCADE,
   team_id INTEGER NOT NULL REFERENCES teams (id),
-  -- Points times two: half points without floats.
-  halfpoints INTEGER NOT NULL CHECK (halfpoints >= 0),
-  -- JSON array of halfpoints per round, when the source had rounds.
+  -- Points times ten: tenths without floats.
+  tenths INTEGER NOT NULL CHECK (tenths >= 0),
+  -- JSON array of tenths per round, null = unrecorded.
   rounds TEXT,
+  players INTEGER,
   big_team INTEGER NOT NULL DEFAULT 0 CHECK (big_team IN (0, 1)),
   raw_name TEXT NOT NULL,
   PRIMARY KEY (date, team_id)

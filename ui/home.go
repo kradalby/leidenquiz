@@ -31,6 +31,8 @@ type Home struct {
 	Season   int
 	// Top is the season's podium; the front page shows ranks 1 to 3.
 	Top []quiz.Row
+	// Latest is the date of the season's last night with results.
+	Latest string
 	// Skipped is the first night when it is cancelled, to say so.
 	Skipped *quiz.Occurrence
 }
@@ -170,7 +172,7 @@ func scoreSheet() elem.Node {
 			),
 			elem.Fragment(rows...),
 			elem.Div(attrs.Props{attrs.Class: "flex items-center justify-between border-t-[1.5px] border-ink pt-2"},
-				elem.Span(attrs.Props{attrs.Class: "font-semibold"}, elem.Text("Total")),
+				elem.Span(attrs.Props{attrs.Class: boldClass}, elem.Text("Total")),
 				elem.Span(attrs.Props{attrs.Class: "font-hand text-[32px] text-red"}, elem.Text("?? / 80")),
 			),
 		),
@@ -187,7 +189,7 @@ func scoreSheet() elem.Node {
 func formatCard(head elem.Node, title, text string) elem.Node {
 	return elem.Div(attrs.Props{attrs.Class: "flex flex-col gap-1.5 rounded-2xl bg-paper p-6"},
 		head,
-		elem.Span(attrs.Props{attrs.Class: "font-semibold"}, elem.Text(title)),
+		elem.Span(attrs.Props{attrs.Class: boldClass}, elem.Text(title)),
 		elem.Span(attrs.Props{attrs.Class: "text-[15px] leading-normal text-muted"}, elem.Text(text)),
 	)
 }
@@ -268,7 +270,7 @@ func seasonTop(h Home) elem.Node {
 			elem.Span(attrs.Props{attrs.Class: "inline-flex size-8 flex-none items-center justify-center rounded-full font-semibold " + badge}, elem.Text(itoa(r.Rank))),
 			elem.Span(attrs.Props{attrs.Class: "min-w-0 flex-1 font-semibold break-words"}, elem.Text(r.Name)),
 			elem.Span(attrs.Props{attrs.Class: "hidden text-[15px] text-muted sm:inline"}, elem.Text(plural(r.Wins, "win", "wins"))),
-			elem.Span(attrs.Props{attrs.Class: "w-16 text-right tabular-nums"}, elem.Text(Points(r.Half))),
+			elem.Span(attrs.Props{attrs.Class: "w-16 text-right tabular-nums"}, elem.Text(Points(r.Tenths))),
 		))
 	}
 
@@ -278,6 +280,10 @@ func seasonTop(h Home) elem.Node {
 			elem.A(attrs.Props{attrs.Href: "/leaderboard", attrs.Class: "py-2 font-semibold"}, elem.Text("Full table")),
 		),
 		elem.Ol(attrs.Props{attrs.Class: "m-0 flex list-none flex-col gap-2 p-0"}, items...),
+		elem.P(attrs.Props{attrs.Class: "m-0 text-[15px] text-muted"},
+			elem.Text("Last quiz: "+LongDate(h.Latest)+" · "),
+			elem.A(attrs.Props{attrs.Href: "/rounds/" + h.Latest, attrs.Class: boldClass}, elem.Text("Results of this quiz")),
+		),
 	)
 }
 

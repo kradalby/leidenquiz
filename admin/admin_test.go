@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"database/sql"
+	"html"
 	"io"
 	"log/slog"
 	"net"
@@ -105,7 +106,7 @@ func (f *fixture) night(t *testing.T, date string) dbsqlc.Night {
 func TestPagesAndHeaders(t *testing.T) {
 	f := newAdmin(t)
 
-	for _, target := range []string{"/admin/", "/admin/settings", "/admin/nights/2026-12-01"} {
+	for _, target := range []string{"/admin/", "/admin/settings", "/admin/nights/2026-12-01", "/admin/teams"} {
 		w := f.get(t, target)
 		require.Equal(t, http.StatusOK, w.Code, target)
 		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
@@ -194,19 +195,64 @@ func TestSaveSettings(t *testing.T) {
 	require.Empty(t, st.BookingUrl)
 }
 
+func TestSavePrompt(t *testing.T) {
+	tests := map[string]struct{ typed, stored string }{
+		"multiline": {"Read {base}/admin/api.\r\n\r\nScores for {date}.", "Read {base}/admin/api.\n\nScores for {date}."},
+		"empty":     {"", ""},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := newAdmin(t)
+			v := validSettings()
+			v.Set("upload_prompt", tt.typed)
+
+			require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/settings", "settings", v).Code)
+
+			st, err := f.db.GetSettings(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, tt.stored, st.UploadPrompt)
+		})
+	}
+}
+
+func TestNightShowsPrompt(t *testing.T) {
+	f := newAdmin(t)
+
+	body := f.get(t, "/admin/nights/2026-11-24").Body.String()
+	require.Contains(t, body, `<textarea`)
+	require.Contains(t, body, "http://127.0.0.1:56670/admin/api")
+	require.NotContains(t, body, "https://quiz.example/admin")
+	require.Contains(t, body, "the quiz on 2026-11-24")
+	require.NotContains(t, body, "{admin}")
+	require.NotContains(t, body, "{date}")
+	require.Contains(t, body, `data-copy="prompt"`)
+	require.Contains(t, body, `/static/copy.`)
+
+	v := validSettings()
+	v.Set("upload_prompt", "{admin}/admin/api then {base}/rounds/{date}")
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/settings", "settings", v).Code)
+	require.Contains(t, f.get(t, "/admin/nights/2026-11-24").Body.String(),
+		"http://127.0.0.1:56670/admin/api then https://quiz.example/rounds/2026-11-24")
+
+	v.Set("upload_prompt", "")
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/settings", "settings", v).Code)
+	require.NotContains(t, f.get(t, "/admin/nights/2026-11-24").Body.String(), `data-copy`, "no prompt, no box")
+}
+
 func TestSettingsRefusesBadInput(t *testing.T) {
 	tests := map[string]func(url.Values){
-		"script link":    func(v url.Values) { v.Set("booking", "javascript:alert(1)") },
-		"relative map":   func(v url.Values) { v.Set("map", "/maps") },
-		"no host":        func(v url.Values) { v.Set("map", "https://:443/x") },
-		"userinfo":       func(v url.Values) { v.Set("booking", "https://me:pw@book.example") },
-		"bidi in link":   func(v url.Values) { v.Set("booking", "https://book.example/"+string(rune(0x202e))) },
-		"control in arr": func(v url.Values) { v.Set("arrive", "Come\x07 early") },
-		"bad time":       func(v url.Values) { v.Set("start", "8pm") },
-		"bad price":      func(v url.Values) { v.Set("fee", "free") },
-		"no venue":       func(v url.Values) { v.Set("venue", " ") },
-		"day 7":          func(v url.Values) { v.Set("weekday", "7") },
-		"long note":      func(v url.Values) { v.Set("arrive", strings.Repeat("x", maxText+1)) },
+		"script link":       func(v url.Values) { v.Set("booking", "javascript:alert(1)") },
+		"relative map":      func(v url.Values) { v.Set("map", "/maps") },
+		"no host":           func(v url.Values) { v.Set("map", "https://:443/x") },
+		"userinfo":          func(v url.Values) { v.Set("booking", "https://me:pw@book.example") },
+		"bidi in link":      func(v url.Values) { v.Set("booking", "https://book.example/"+string(rune(0x202e))) },
+		"control in arr":    func(v url.Values) { v.Set("arrive", "Come\x07 early") },
+		"bad time":          func(v url.Values) { v.Set("start", "8pm") },
+		"bad price":         func(v url.Values) { v.Set("fee", "free") },
+		"no venue":          func(v url.Values) { v.Set("venue", " ") },
+		"day 7":             func(v url.Values) { v.Set("weekday", "7") },
+		"long note":         func(v url.Values) { v.Set("arrive", strings.Repeat("x", maxText+1)) },
+		"control in prompt": func(v url.Values) { v.Set("upload_prompt", "Go\x07") },
 	}
 	for name, change := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -470,3 +516,307 @@ func TestWritesReachPublicPages(t *testing.T) {
 type muxFunc func(string, http.Handler)
 
 func (f muxFunc) Handle(p string, h http.Handler) { f(p, h) }
+
+func TestScoresFormSaves(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "KWV", Points: 12})
+
+	page := f.get(t, "/admin/nights/2026-11-24").Body.String()
+	require.Contains(t, page, `name="name0" type="text" value="KWV"`, "stored results are prefilled")
+	require.Contains(t, page, `<datalist id="team-names">`)
+
+	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{
+		"version": {"2026-11-24"}, "rows": {"3"}, "rounds": {"2"}, "cap-1": {"10"}, "cap-2": {"12"},
+		"name0": {"Geen Idee"}, "team0": {"new"}, "players0": {"4"}, "r0-1": {"9"}, "r0-2": {"8,5"},
+		"name1": {"KWV"}, "total1": {"17"},
+		"name2": {""}, "r2-1": {"3"},
+	})
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+	require.Equal(t, 1, f.changed)
+
+	rows, err := f.db.ListNightResultsFull(t.Context(), "2026-11-24")
+	require.NoError(t, err)
+	require.Len(t, rows, 2, "a row without a name is skipped")
+	require.Equal(t, "Geen Idee", rows[0].TeamName)
+	require.Equal(t, int64(175), rows[0].Tenths)
+	require.Equal(t, `[90,85]`, rows[0].Rounds.String)
+	require.Equal(t, int64(4), rows[0].Players.Int64)
+	require.Equal(t, int64(170), rows[1].Tenths)
+	require.Equal(t, `[100,120]`, f.night(t, "2026-11-24").RoundCaps.String)
+}
+
+func TestScoresFormRows(t *testing.T) {
+	f := newAdmin(t)
+
+	page := f.get(t, "/admin/nights/2026-11-24").Body.String()
+	require.Contains(t, page, `name="name29"`, "an empty night offers a whole quiz of rows")
+	require.NotContains(t, page, `name="name30"`)
+	require.Contains(t, page, `name="rows" type="hidden" value="30"`)
+
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 60})
+	page = f.get(t, "/admin/nights/2026-11-24").Body.String()
+	require.Contains(t, page, `name="name3"`, "a stored night offers a few more")
+	require.NotContains(t, page, `name="name4"`)
+
+	page = f.get(t, "/admin/nights/2026-11-24?rows=40").Body.String()
+	require.Contains(t, page, `name="name39"`)
+	require.NotContains(t, page, `name="name40"`)
+	require.Contains(t, page, `name="rows" type="hidden" value="40"`)
+
+	page = f.get(t, "/admin/nights/2026-11-24?rows=1").Body.String()
+	require.Contains(t, page, `name="name3"`, "fewer rows never hide any")
+
+	page = f.get(t, "/admin/nights/2026-11-24?rows=100000").Body.String()
+	require.NotContains(t, page, `name="name4"`, "bounded")
+}
+
+// formFields reads the fields a browser would submit from the form whose
+// action is action.
+func formFields(t *testing.T, page, action string) url.Values {
+	t.Helper()
+
+	_, form, ok := strings.Cut(page, `action="`+action+`"`)
+	require.True(t, ok, action)
+	form, _, ok = strings.Cut(form, "</form>")
+	require.True(t, ok, action)
+
+	// attr is an attribute's value, "" when absent.
+	attr := func(tag, name string) string {
+		m := regexp.MustCompile(`\s` + name + `="([^"]*)"`).FindStringSubmatch(tag)
+		if m == nil {
+			return ""
+		}
+
+		return html.UnescapeString(m[1])
+	}
+
+	v := url.Values{}
+	for _, tag := range regexp.MustCompile(`<input[^>]*>`).FindAllString(form, -1) {
+		v.Set(attr(tag, "name"), attr(tag, "value"))
+	}
+
+	for _, m := range regexp.MustCompile(`(?s)<select([^>]*)>(.*?)</select>`).FindAllStringSubmatch(form, -1) {
+		opts := regexp.MustCompile(`<option[^>]*>`).FindAllString(m[2], -1)
+		require.NotEmpty(t, opts)
+
+		pick := opts[0]
+		for _, o := range opts {
+			if strings.Contains(o, " selected") {
+				pick = o
+			}
+		}
+
+		v.Set(attr(m[1], "name"), attr(pick, "value"))
+	}
+
+	return v
+}
+
+// Saving the form as shown changes nothing: unrecorded rounds, caps,
+// players, raw names and totals-only rows all survive.
+func TestScoresFormRoundTrip(t *testing.T) {
+	f := newAdmin(t)
+	ctx := t.Context()
+	dbtest.Night(t, f.db, "2026-11-24", false)
+	geen := dbtest.Team(t, f.db, "Geen Idee")
+	kwv := dbtest.Team(t, f.db, "KWV")
+
+	require.NoError(t, f.db.SetRoundCaps(ctx, dbsqlc.SetRoundCapsParams{Date: "2026-11-24", RoundCaps: sql.NullString{String: "[100,120,100]", Valid: true}}))
+	require.NoError(t, f.db.InsertResult(ctx, dbsqlc.InsertResultParams{
+		Date: "2026-11-24", TeamID: geen, Tenths: 175, Rounds: sql.NullString{String: "[90,null,85]", Valid: true},
+		Players: sql.NullInt64{Int64: 7, Valid: true}, BigTeam: 1, RawName: "geen ide",
+	}))
+	require.NoError(t, f.db.InsertResult(ctx, dbsqlc.InsertResultParams{Date: "2026-11-24", TeamID: kwv, Tenths: 545, RawName: "K.W.V."}))
+
+	before, err := f.db.ListNightResultsFull(ctx, "2026-11-24")
+	require.NoError(t, err)
+
+	v := formFields(t, f.get(t, "/admin/nights/2026-11-24").Body.String(), "/admin/nights/2026-11-24/scores")
+	w := f.raw(t, http.MethodPost, "/admin/nights/2026-11-24/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+
+	after, err := f.db.ListNightResultsFull(ctx, "2026-11-24")
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	require.Equal(t, `[90,null,85]`, after[1].Rounds.String, "highest total first")
+	require.Equal(t, "[100,120,100]", f.night(t, "2026-11-24").RoundCaps.String)
+}
+
+func TestScoresFormProblems(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 60})
+
+	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{
+		"version": {"2026-11-24"}, "rows": {"2"}, "rounds": {"1"},
+		"name0": {"A"}, "r0-1": {"5"},
+		"name1": {"Nobody"}, "r1-1": {"4"},
+	})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "Row 2: No team has this name", "shown beside its row")
+	require.Contains(t, w.Body.String(), `value="Nobody"`, "typed rows stay")
+	require.Zero(t, f.changed)
+
+	rows, err := f.db.ListNightResults(t.Context(), "2026-11-24")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, int64(600), rows[0].Tenths, "nothing stored")
+}
+
+func TestScoresFormStale(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 60})
+
+	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{
+		"version": {"old"}, "rows": {"1"}, "rounds": {"1"}, "name0": {"A"}, "r0-1": {"5"},
+	})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "The night changed; reload")
+	require.Zero(t, f.changed)
+	require.Equal(t, int64(1), count(t, f, "2026-11-24"))
+}
+
+func teamPath(id int64, action string) string {
+	return "/admin/teams/" + strconv.FormatInt(id, 10) + "/" + action
+}
+
+// aliases maps each stored spelling to its team.
+func aliases(t *testing.T, f *fixture) map[string]int64 {
+	t.Helper()
+
+	rows, err := f.db.ListAliases(t.Context())
+	require.NoError(t, err)
+
+	out := map[string]int64{}
+	for _, r := range rows {
+		out[r.Spelling] = r.TeamID
+	}
+
+	return out
+}
+
+func TestRenameKeepsAlias(t *testing.T) {
+	f := newAdmin(t)
+	id := dbtest.Team(t, f.db, "Quizzly Bears")
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(id, "rename"), "rename", url.Values{"name": {" Quizzly Bears United "}}).Code)
+	require.Equal(t, 1, f.changed)
+
+	team, err := f.db.GetTeamByKey(t.Context(), "quizzly bears united")
+	require.NoError(t, err)
+	require.Equal(t, id, team.ID)
+	require.Equal(t, "Quizzly Bears United", team.Name)
+	require.Equal(t, map[string]int64{"quizzly bears": id}, aliases(t, f), "the old name still matches")
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(id, "rename"), "rename", url.Values{"name": {"Quizzly Bears"}}).Code)
+	require.Equal(t, map[string]int64{"quizzly bears united": id}, aliases(t, f), "an alias that becomes the name is dropped")
+}
+
+func TestRenameCollision(t *testing.T) {
+	f := newAdmin(t)
+	a := dbtest.Team(t, f.db, "A")
+	b := dbtest.Team(t, f.db, "B")
+	require.NoError(t, f.db.InsertAlias(t.Context(), dbsqlc.InsertAliasParams{Spelling: "bee", TeamID: b}))
+
+	for _, name := range []string{"b", "Bee", " "} {
+		w := f.post(t, teamPath(a, "rename"), "rename", url.Values{"name": {name}})
+		require.Equal(t, http.StatusUnprocessableEntity, w.Code, name)
+		require.Contains(t, w.Body.String(), `role="alert"`)
+	}
+
+	require.Zero(t, f.changed)
+
+	team, err := f.db.GetTeamByKey(t.Context(), "a")
+	require.NoError(t, err)
+	require.Equal(t, a, team.ID)
+}
+
+func TestAliasAddRemove(t *testing.T) {
+	f := newAdmin(t)
+	a := dbtest.Team(t, f.db, "Quizzly Bears")
+	dbtest.Team(t, f.db, "Other")
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(a, "alias"), "alias", url.Values{"spelling": {"QUIZZLY  BARES"}}).Code)
+	require.Equal(t, map[string]int64{"quizzly bares": a}, aliases(t, f))
+	require.Contains(t, f.get(t, "/admin/teams").Body.String(), "quizzly bares")
+
+	for _, s := range []string{"quizzly  bears", "Other", ""} {
+		require.Equal(t, http.StatusUnprocessableEntity, f.post(t, teamPath(a, "alias"), "alias", url.Values{"spelling": {s}}).Code, s)
+	}
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(a, "unalias"), "unalias", url.Values{"spelling": {"quizzly bares"}}).Code)
+	require.Empty(t, aliases(t, f))
+	require.Equal(t, 2, f.changed)
+}
+
+func TestMergeMovesEverything(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "Bears", Points: 70}, dbtest.Score{Team: "C", Points: 70})
+	dbtest.Night(t, f.db, "2026-11-17", false, dbtest.Score{Team: "Quizzly Bears", Points: 50})
+
+	from := dbtest.Team(t, f.db, "Bears")
+	into := dbtest.Team(t, f.db, "Quizzly Bears")
+	require.NoError(t, f.db.SetTiebreak(t.Context(), dbsqlc.SetTiebreakParams{Date: "2026-11-24", TiebreakTeamID: sql.NullInt64{Int64: from, Valid: true}}))
+	require.NoError(t, f.db.InsertAlias(t.Context(), dbsqlc.InsertAliasParams{Spelling: "beers", TeamID: from}))
+
+	w := f.post(t, teamPath(into, "merge"), "merge", url.Values{"from": {strconv.FormatInt(from, 10)}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code, "needs the box ticked")
+	require.Contains(t, w.Body.String(), "merge Bears into Quizzly Bears", "names what would merge")
+	require.Zero(t, f.changed)
+	require.Equal(t, from, f.night(t, "2026-11-24").TiebreakTeamID.Int64, "nothing moved")
+
+	w = f.post(t, teamPath(into, "merge"), "merge", url.Values{"from": {strconv.FormatInt(from, 10)}, "confirm": {"1"}})
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+	require.Equal(t, 1, f.changed)
+
+	rows, err := f.db.ListNightResults(t.Context(), "2026-11-24")
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.Contains(t, []int64{rows[0].TeamID, rows[1].TeamID}, into)
+
+	n := f.night(t, "2026-11-24")
+	require.Equal(t, into, n.TiebreakTeamID.Int64)
+	require.NotEqual(t, "2026-11-24", n.Version, "a pending dry run goes stale")
+
+	require.Equal(t, map[string]int64{"beers": into, "bears": into}, aliases(t, f))
+
+	_, err = f.db.GetTeamByKey(t.Context(), "bears")
+	require.ErrorIs(t, err, sql.ErrNoRows)
+}
+
+func TestMergeRefusesSharedNight(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 70}, dbtest.Score{Team: "B", Points: 60})
+
+	a, b := dbtest.Team(t, f.db, "A"), dbtest.Team(t, f.db, "B")
+
+	w := f.post(t, teamPath(a, "merge"), "merge", url.Values{"from": {strconv.FormatInt(b, 10)}, "confirm": {"1"}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "2026-11-24")
+
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, teamPath(a, "merge"), "merge", url.Values{"from": {strconv.FormatInt(a, 10)}, "confirm": {"1"}}).Code, "not into itself")
+	require.Zero(t, f.changed)
+	require.Equal(t, int64(2), count(t, f, "2026-11-24"))
+}
+
+// A dry run approved before a team edit may match its names differently
+// after it, so every team edit stales every night, played by the team or not.
+func TestTeamEditsStaleDryRuns(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-12-01", false, dbtest.Score{Team: "Elsewhere", Points: 50})
+
+	a, b := dbtest.Team(t, f.db, "A"), dbtest.Team(t, f.db, "B")
+	edits := []struct {
+		path, form string
+		v          url.Values
+	}{
+		{teamPath(a, "rename"), "rename", url.Values{"name": {"Aa"}}},
+		{teamPath(a, "alias"), "alias", url.Values{"spelling": {"ay"}}},
+		{teamPath(a, "unalias"), "unalias", url.Values{"spelling": {"ay"}}},
+		{teamPath(a, "merge"), "merge", url.Values{"from": {strconv.FormatInt(b, 10)}, "confirm": {"1"}}},
+	}
+	for _, e := range edits {
+		before := f.night(t, "2026-12-01").Version
+		require.Equal(t, http.StatusSeeOther, f.post(t, e.path, e.form, e.v).Code, e.form)
+		require.NotEqual(t, before, f.night(t, "2026-12-01").Version, e.form)
+	}
+}

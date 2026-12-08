@@ -17,8 +17,8 @@ type NightSummary struct {
 	Quizmaster string
 	Teams      int
 	// Winner is empty when the night had none.
-	Winner     string
-	WinnerHalf int64
+	Winner       string
+	WinnerTenths int64
 }
 
 // Board is the leaderboard's data.
@@ -126,7 +126,7 @@ func boardHead(b Board) elem.Node {
 }
 
 func score(r quiz.Row) string {
-	return Points(r.Half) + " points · " + plural(r.Wins, "win", "wins")
+	return Points(r.Tenths) + " points · " + plural(r.Wins, "win", "wins")
 }
 
 func podium(b Board) elem.Node {
@@ -230,10 +230,10 @@ func table(b Board) elem.Node {
 		rows = append(rows, elem.Tr(attrs.Props{attrs.Class: "border-t border-line-soft"},
 			elem.Td(attrs.Props{attrs.Class: "py-3.5 pr-2 pl-5 text-muted"}, elem.Text(itoa(r.Rank))),
 			elem.Td(attrs.Props{attrs.Class: "px-2 py-3.5 font-semibold"}, name...),
-			num(Points(r.Half), !b.ByWins),
+			num(Points(r.Tenths), !b.ByWins),
 			num(itoa(r.Wins), b.ByWins),
 			elem.Td(attrs.Props{attrs.Class: "px-2 py-3.5 text-right text-muted"}, elem.Text(itoa(r.Played))),
-			elem.Td(attrs.Props{attrs.Class: "px-2 py-3.5 text-right text-muted"}, elem.Text(Avg(r.AvgHalf()))),
+			elem.Td(attrs.Props{attrs.Class: "px-2 py-3.5 text-right text-muted"}, elem.Text(Avg(r.AvgTenths()))),
 			elem.Td(attrs.Props{attrs.Class: "py-3.5 pr-5 pl-6"}, elem.Span(attrs.Props{attrs.Class: "inline-flex gap-1"}, chips...)),
 		))
 	}
@@ -267,7 +267,7 @@ func nights(b Board) elem.Node {
 		cards = append(cards, nightCard(n))
 	}
 
-	return elem.Section(attrs.Props{attrs.Class: "flex flex-col gap-3"},
+	return elem.Section(attrs.Props{attrs.Class: stackClass},
 		h2("Results by quiz"),
 		elem.Div(attrs.Props{attrs.Class: "grid gap-3 sm:grid-cols-2 lg:grid-cols-3"}, cards...),
 	)
@@ -281,7 +281,7 @@ func nightCard(n NightSummary) elem.Node {
 
 	winner := "No winner"
 	if n.Winner != "" {
-		winner = n.Winner + ", " + Points(n.WinnerHalf)
+		winner = n.Winner + ", " + Points(n.WinnerTenths)
 	}
 
 	return elem.A(attrs.Props{
@@ -289,7 +289,7 @@ func nightCard(n NightSummary) elem.Node {
 		attrs.Class: "flex flex-col gap-1 rounded-[14px] border-[1.5px] border-line bg-white p-[18px] text-ink no-underline hover:border-ink hover:text-ink",
 	},
 		elem.Span(attrs.Props{attrs.Class: "text-sm text-muted"}, elem.Text(when)),
-		elem.Span(attrs.Props{attrs.Class: "font-semibold"}, elem.Text(winner)),
+		elem.Span(attrs.Props{attrs.Class: boldClass}, elem.Text(winner)),
 		elem.Span(attrs.Props{attrs.Class: "text-sm text-red"}, elem.Text(plural(n.Teams, "team", "teams")+" →")),
 	)
 }
