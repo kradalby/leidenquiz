@@ -267,7 +267,7 @@ func nights(b Board) elem.Node {
 		cards = append(cards, nightCard(n))
 	}
 
-	return elem.Section(attrs.Props{attrs.Class: "flex flex-col gap-3"},
+	return elem.Section(attrs.Props{attrs.Class: stackClass},
 		h2("Results by quiz"),
 		elem.Div(attrs.Props{attrs.Class: "grid gap-3 sm:grid-cols-2 lg:grid-cols-3"}, cards...),
 	)
@@ -289,7 +289,7 @@ func nightCard(n NightSummary) elem.Node {
 		attrs.Class: "flex flex-col gap-1 rounded-[14px] border-[1.5px] border-line bg-white p-[18px] text-ink no-underline hover:border-ink hover:text-ink",
 	},
 		elem.Span(attrs.Props{attrs.Class: "text-sm text-muted"}, elem.Text(when)),
-		elem.Span(attrs.Props{attrs.Class: "font-semibold"}, elem.Text(winner)),
+		elem.Span(attrs.Props{attrs.Class: boldClass}, elem.Text(winner)),
 		elem.Span(attrs.Props{attrs.Class: "text-sm text-red"}, elem.Text(plural(n.Teams, "team", "teams")+" →")),
 	)
 }

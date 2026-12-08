@@ -171,7 +171,7 @@ func form(action, name string, children ...elem.Node) elem.Node {
 }
 
 func section(title string, children ...elem.Node) elem.Node {
-	return elem.Section(attrs.Props{attrs.Class: "flex flex-col gap-3"},
+	return elem.Section(attrs.Props{attrs.Class: stackClass},
 		append([]elem.Node{elem.H2(attrs.Props{attrs.Class: "font-display m-0 text-2xl font-medium"}, elem.Text(title))}, children...)...)
 }
 
@@ -197,7 +197,7 @@ func AdminSettingsPage(site Site, s AdminSettings, flash, problem string) *elem.
 				elem.Text("Quiz day"),
 				elem.Select(attrs.Props{attrs.Name: "weekday", attrs.ID: "weekday", attrs.Class: inputClass}, days...)),
 			field("Start time", "start", s.Start, attrs.Props{attrs.Type: "time"}),
-			field("Price per person (€)", "fee", s.Fee, attrs.Props{"inputmode": "decimal"}),
+			field("Price per person (€)", "fee", s.Fee, attrs.Props{inputMode: "decimal"}),
 			field("Arrival note", "arrive", s.Arrive, nil),
 			field("Venue name", "venue", s.VenueName, nil),
 			field("Address (street, town)", "address", s.Address, nil),
@@ -306,7 +306,7 @@ func AdminTeamsPage(site Site, teams []AdminTeam, flash, problem string) *elem.E
 				),
 				form(base+"/merge", "merge",
 					note("For two teams that are really one: the other team's scores, spellings and tie-break wins move to "+t.Name+", and it is deleted."),
-					field("Number of the team to merge into this one", "from", "", attrs.Props{attrs.ID: "from-" + id, attrs.List: "team-ids", "inputmode": "numeric"}),
+					field("Number of the team to merge into this one", "from", "", attrs.Props{attrs.ID: "from-" + id, attrs.List: "team-ids", inputMode: "numeric"}),
 					elem.Label(attrs.Props{attrs.For: "confirm-" + id, attrs.Class: "flex min-h-11 items-center gap-3 text-base"},
 						elem.Input(attrs.Props{attrs.Type: "checkbox", attrs.Name: "confirm", attrs.ID: "confirm-" + id, attrs.Value: "1", attrs.Class: "size-5"}),
 						elem.Text("Yes, merge it into "+t.Name+". This cannot be undone.")),
@@ -322,7 +322,7 @@ func AdminTeamsPage(site Site, teams []AdminTeam, flash, problem string) *elem.E
 
 	return AdminPage(site, "Teams", flash, problem,
 		elem.Datalist(attrs.Props{attrs.ID: "team-ids"}, ids...),
-		elem.Div(attrs.Props{attrs.Class: "flex flex-col gap-3"}, items...))
+		elem.Div(attrs.Props{attrs.Class: stackClass}, items...))
 }
 
 // AdminNightPage edits one night.
@@ -436,7 +436,7 @@ func scoresForms(base string, s AdminScores) []elem.Node {
 
 		return elem.Td(attrs.Props{attrs.Class: "p-1"}, elem.Input(p))
 	}
-	number := attrs.Props{"inputmode": "decimal"}
+	number := attrs.Props{inputMode: "decimal"}
 	th := func(text string) elem.Node {
 		return elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "p-1 font-medium"}, elem.Text(text))
 	}
@@ -448,7 +448,7 @@ func scoresForms(base string, s AdminScores) []elem.Node {
 	for k, c := range s.Caps {
 		round := strconv.Itoa(k + 1)
 		head = append(head, th(round))
-		caps = append(caps, input("cap-"+round, c, "Round "+round+" maximum", cellClass, attrs.Props{"inputmode": "numeric", attrs.Placeholder: "10"}))
+		caps = append(caps, input("cap-"+round, c, "Round "+round+" maximum", cellClass, attrs.Props{inputMode: "numeric", attrs.Placeholder: "10"}))
 	}
 
 	head = append(head, th("Total"))
@@ -475,7 +475,7 @@ func scoresForms(base string, s AdminScores) []elem.Node {
 		cells := append(make([]elem.Node, 0, cols),
 			input("name"+n, r.Name, label+" name", inputClass+" min-w-40", attrs.Props{attrs.List: "team-names"}),
 			elem.Td(attrs.Props{attrs.Class: "p-1"}, elem.Select(attrs.Props{attrs.Name: "team" + n, attrs.AriaLabel: label + " team", attrs.Class: inputClass + " min-w-40"}, opts...)),
-			input("players"+n, r.Players, label+" players", cellClass, attrs.Props{"inputmode": "numeric"}),
+			input("players"+n, r.Players, label+" players", cellClass, attrs.Props{inputMode: "numeric"}),
 		)
 
 		for k := range s.Caps {
