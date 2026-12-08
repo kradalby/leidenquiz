@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -102,8 +103,15 @@ func publicResults(ctx context.Context, q *dbsqlc.Queries, from, to string) ([]q
 			nights = append(nights, quiz.Night{Date: r.Date, Tiebreak: r.TiebreakTeamID.Int64})
 		}
 
+		var rounds []*int64
+		if r.Rounds.Valid {
+			if err := json.Unmarshal([]byte(r.Rounds.String), &rounds); err != nil {
+				return nil, fmt.Errorf("rounds of %s: %w", r.Date, err)
+			}
+		}
+
 		n := &nights[len(nights)-1]
-		n.Results = append(n.Results, quiz.Result{Date: r.Date, TeamID: r.TeamID, Team: r.TeamName, Tenths: r.Tenths, Big: r.BigTeam != 0})
+		n.Results = append(n.Results, quiz.Result{Date: r.Date, TeamID: r.TeamID, Team: r.TeamName, Tenths: r.Tenths, Big: r.BigTeam != 0, Rounds: rounds})
 	}
 
 	return nights, nil
@@ -258,10 +266,36 @@ func roundData(ctx context.Context, q *dbsqlc.Queries, date string) (ui.Round, e
 		places := quiz.Places(night.Results)
 		winner, won := quiz.Winner(night)
 
+		var caps []int64
+		if n.RoundCaps.Valid {
+			if err := json.Unmarshal([]byte(n.RoundCaps.String), &caps); err != nil {
+				return ui.Round{}, fmt.Errorf("round caps: %w", err)
+			}
+		}
+
+		width := 0
 		for _, r := range night.Results {
-			rd.Results = append(rd.Results, ui.Placed{
+			width = max(width, len(r.Rounds))
+		}
+
+		// No stored cap is 10 points, as in quiz.Caps.
+		for len(caps) < width {
+			caps = append(caps, 100)
+		}
+
+		rd.Caps = caps[:width]
+
+		for _, r := range night.Results {
+			p := ui.Placed{
 				Place: places[r.TeamID], Name: r.Team, Tenths: r.Tenths, Big: r.Big, Winner: won && r.TeamID == winner,
-			})
+				Rounds: r.Rounds, Perfect: map[int]bool{},
+			}
+
+			for i, v := range r.Rounds {
+				p.Perfect[i] = v != nil && *v >= caps[i]
+			}
+
+			rd.Results = append(rd.Results, p)
 		}
 
 		slices.SortFunc(rd.Results, func(a, b ui.Placed) int {

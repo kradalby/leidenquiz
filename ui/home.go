@@ -31,6 +31,8 @@ type Home struct {
 	Season   int
 	// Top is the season's podium; the front page shows ranks 1 to 3.
 	Top []quiz.Row
+	// Latest is the date of the season's last night with results.
+	Latest string
 	// Skipped is the first night when it is cancelled, to say so.
 	Skipped *quiz.Occurrence
 }
@@ -278,6 +280,10 @@ func seasonTop(h Home) elem.Node {
 			elem.A(attrs.Props{attrs.Href: "/leaderboard", attrs.Class: "py-2 font-semibold"}, elem.Text("Full table")),
 		),
 		elem.Ol(attrs.Props{attrs.Class: "m-0 flex list-none flex-col gap-2 p-0"}, items...),
+		elem.P(attrs.Props{attrs.Class: "m-0 text-[15px] text-muted"},
+			elem.Text("Last quiz: "+LongDate(h.Latest)+" · "),
+			elem.A(attrs.Props{attrs.Href: "/rounds/" + h.Latest, attrs.Class: "font-semibold"}, elem.Text("Results of this quiz")),
+		),
 	)
 }
 

@@ -57,9 +57,12 @@ func season(t *testing.T) *db.DB {
 		dbtest.Score{Team: "The Know-It-Ales", Points: 70, Big: true},
 	)
 	dbtest.Night(t, d, "2026-11-24", true,
-		dbtest.Score{Team: "Conquistadors", Points: 71.5},
+		dbtest.Score{Team: "Conquistadors", Points: 71.5, Rounds: []float64{10, 9, 8.5, 9, 9, 9, 9, 8}},
 		dbtest.Score{Team: "Quizzly Bears", Points: 60},
 	)
+	require.NoError(t, d.SetRoundCaps(t.Context(), dbsqlc.SetRoundCapsParams{
+		RoundCaps: sql.NullString{String: "[100,100,100,100,100,100,100,100]", Valid: true}, Date: "2026-11-24",
+	}))
 	dbtest.Music(t, d, "2026-11-24", "Colours in the title", 10)
 	// Held back: scores, a full music round and a quizmaster, in a year with
 	// public nights and in a year of its own.
@@ -124,6 +127,16 @@ func TestPagesGolden(t *testing.T) {
 			golden.HTML(t, name, body(t, w))
 		})
 	}
+}
+
+func TestRoundBreakdown(t *testing.T) {
+	_, h := newServer(t, season(t))
+
+	b := body(t, get(t, h, "/rounds/2026-11-24"))
+	require.Equal(t, 1, strings.Count(b, `title="Perfect round"`))
+	require.Contains(t, b, `<abbr title="Round 8">R8</abbr>`)
+	require.Contains(t, body(t, get(t, h, "/")), `href="/rounds/2026-11-24"`)
+	require.NotContains(t, body(t, get(t, h, "/rounds/2026-11-17")), "<abbr", "no rounds, no round columns")
 }
 
 func TestStatusAndValidation(t *testing.T) {

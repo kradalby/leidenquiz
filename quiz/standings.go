@@ -15,6 +15,9 @@ type Result struct {
 	Tenths int64
 	// Big is a team of more than MaxEligiblePlayers: it scores, never wins.
 	Big bool
+	// Rounds is tenths per round, nil = unrecorded; a nil slice is a
+	// totals-only row.
+	Rounds []*int64
 }
 
 // Night is the results of one date and the admin's tie-break pick, if any.
