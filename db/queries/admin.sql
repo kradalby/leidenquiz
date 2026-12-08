@@ -89,3 +89,40 @@ UPDATE nights SET round_caps = ? WHERE date = ?;
 
 -- name: SetVersion :exec
 UPDATE nights SET version = ? WHERE date = ?;
+
+-- name: GetTeam :one
+SELECT * FROM teams WHERE id = ?;
+
+-- name: GetAlias :one
+SELECT * FROM team_aliases WHERE spelling = ?;
+
+-- name: RenameTeam :exec
+UPDATE teams SET name = ?, name_key = ? WHERE id = ?;
+
+-- name: DeleteAlias :exec
+DELETE FROM team_aliases WHERE spelling = ? AND team_id = ?;
+
+-- name: MoveResults :exec
+UPDATE results SET team_id = sqlc.arg(into) WHERE team_id = sqlc.arg(from);
+
+-- name: MoveAliases :exec
+UPDATE team_aliases SET team_id = sqlc.arg(into) WHERE team_id = sqlc.arg(from);
+
+-- name: ClearTiebreakTeam :exec
+UPDATE nights SET tiebreak_team_id = sqlc.arg(into) WHERE tiebreak_team_id = sqlc.arg(from);
+
+-- name: DeleteTeam :exec
+DELETE FROM teams WHERE id = ?;
+
+-- name: SharedNights :many
+-- Dates both teams have results on: merging them would put one team on a
+-- night twice.
+SELECT a.date FROM results a JOIN results b ON b.date = a.date
+WHERE a.team_id = sqlc.arg(one) AND b.team_id = sqlc.arg(other)
+ORDER BY a.date;
+
+-- name: TeamNights :many
+-- Every night that names the team, by result or by tie-break.
+SELECT date FROM results WHERE team_id = sqlc.arg(id)
+UNION
+SELECT date FROM nights WHERE tiebreak_team_id = sqlc.arg(id);
