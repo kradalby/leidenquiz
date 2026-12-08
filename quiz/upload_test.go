@@ -24,7 +24,8 @@ func plan(t *testing.T, known []KnownTeam, teams ...UploadTeam) ([]Line, []Probl
 }
 
 func TestKey(t *testing.T) {
-	require.Equal(t, "dark  horse", Key("  Dark  Horse "))
+	require.Equal(t, "dark horse", Key("  Dark  Horse "))
+	require.Equal(t, "dark horse", Key("Dark\t\u00a0Horse"))
 	require.Equal(t, Key("dark horse"), Key("DARK HORSE"))
 	require.Equal(t, Key("Café"), Key("Café"))
 }
