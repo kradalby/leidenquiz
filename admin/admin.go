@@ -1312,7 +1312,12 @@ func (a *Admin) writeTeam(w http.ResponseWriter, r *http.Request, fn func(ctx co
 			return err
 		}
 
-		return fn(ctx, q, team)
+		if err := fn(ctx, q, team); err != nil {
+			return err
+		}
+
+		// A dry run approved before may now match its names differently.
+		return q.RenewVersions(ctx)
 	})
 
 	var bad inputError
@@ -1436,6 +1441,11 @@ func (a *Admin) mergeTeam(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 
+		// A mistyped number would fold in an unrelated team, for good.
+		if r.PostForm.Get("confirm") != "1" {
+			return inputError("Tick the box to merge " + from.Name + " into " + into.Name + ".")
+		}
+
 		shared, err := q.SharedNights(ctx, dbsqlc.SharedNightsParams{One: into.ID, Other: from.ID})
 		if err != nil {
 			return err
@@ -1444,11 +1454,6 @@ func (a *Admin) mergeTeam(w http.ResponseWriter, r *http.Request) {
 		if len(shared) > 0 {
 			return inputError(from.Name + " and " + into.Name + " both played on " + strings.Join(shared, ", ") +
 				". Fix the scores of those nights first.")
-		}
-
-		dates, err := q.TeamNights(ctx, from.ID)
-		if err != nil {
-			return err
 		}
 
 		ids := func(id int64) sql.NullInt64 { return sql.NullInt64{Int64: id, Valid: true} }
@@ -1465,13 +1470,6 @@ func (a *Admin) mergeTeam(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, step := range steps {
 			if err := step(); err != nil {
-				return err
-			}
-		}
-
-		// A dry run made before the merge names a team that is gone.
-		for _, d := range dates {
-			if err := q.SetVersion(ctx, dbsqlc.SetVersionParams{Date: d, Version: rand.Text()}); err != nil {
 				return err
 			}
 		}
