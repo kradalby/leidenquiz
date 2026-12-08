@@ -176,10 +176,14 @@ func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Probl
 				l.How = "name"
 			}
 		}
-		// A new team must not take a key a known team or another row holds:
-		// name keys are unique and an alias must answer to one team.
-		_, taken := byKey[key]
-		if l.How != "" && (seenKey[key] || seenID[l.TeamID] || l.How == "new" && taken) {
+		// A new team or a remembered spelling must not take a key another
+		// team or row holds: name keys are unique and an alias must answer
+		// to one team.
+		owner, taken := byKey[key]
+		if l.Remember && taken && owner.ID == l.TeamID {
+			l.Remember = false
+		}
+		if l.How != "" && (seenKey[key] || seenID[l.TeamID] || taken && (l.How == "new" || l.Remember)) {
 			add(Problem{Code: "duplicate_team", Name: t.Name})
 		}
 		if l.How != "" {
