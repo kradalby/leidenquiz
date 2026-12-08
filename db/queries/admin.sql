@@ -1,6 +1,6 @@
 -- name: UpdateSettings :exec
 UPDATE settings SET weekday = ?, start_time = ?, fee_cents = ?, arrive_note = ?, venue_name = ?,
-  venue_address = ?, map_url = ?, booking_url = ?, default_room = ?
+  venue_address = ?, map_url = ?, booking_url = ?, default_room = ?, upload_prompt = ?
 WHERE id = 1;
 
 -- name: EnsureNight :exec

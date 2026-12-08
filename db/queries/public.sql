@@ -6,8 +6,8 @@ SELECT * FROM settings WHERE id = 1;
 -- still fails its CHECKs.
 INSERT INTO settings (
   id, weekday, start_time, fee_cents, arrive_note, venue_name,
-  venue_address, map_url, booking_url, default_room
-) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  venue_address, map_url, booking_url, default_room, upload_prompt
+) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (id) DO NOTHING;
 
 -- name: ListNightsBetween :many

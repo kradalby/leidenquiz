@@ -520,7 +520,7 @@ func (q *Queries) TeamStats(ctx context.Context) ([]TeamStatsRow, error) {
 
 const updateSettings = `-- name: UpdateSettings :exec
 UPDATE settings SET weekday = ?, start_time = ?, fee_cents = ?, arrive_note = ?, venue_name = ?,
-  venue_address = ?, map_url = ?, booking_url = ?, default_room = ?
+  venue_address = ?, map_url = ?, booking_url = ?, default_room = ?, upload_prompt = ?
 WHERE id = 1
 `
 
@@ -534,6 +534,7 @@ type UpdateSettingsParams struct {
 	MapUrl       string `db:"map_url"`
 	BookingUrl   string `db:"booking_url"`
 	DefaultRoom  string `db:"default_room"`
+	UploadPrompt string `db:"upload_prompt"`
 }
 
 func (q *Queries) UpdateSettings(ctx context.Context, arg UpdateSettingsParams) error {
@@ -547,6 +548,7 @@ func (q *Queries) UpdateSettings(ctx context.Context, arg UpdateSettingsParams) 
 		arg.MapUrl,
 		arg.BookingUrl,
 		arg.DefaultRoom,
+		arg.UploadPrompt,
 	)
 	return err
 }
