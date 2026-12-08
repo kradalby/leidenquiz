@@ -145,7 +145,7 @@ func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Probl
 
 	lines := make([]Line, len(u.Teams))
 	seenID := map[int64]bool{}
-	seenNew := map[string]bool{}
+	seenKey := map[string]bool{}
 	for i, t := range u.Teams {
 		row := i + 1
 		add := func(p Problem) { p.Row = row; problems = append(problems, p) }
@@ -165,10 +165,6 @@ func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Probl
 			l.TeamID, l.Team, l.How, l.Remember = k.ID, k.Name, "match", t.Match.Remember
 		case t.Match != nil && t.Match.New:
 			l.Team, l.How = strings.TrimSpace(t.Name), "new"
-			if seenNew[key] {
-				add(Problem{Code: "duplicate_team", Name: t.Name})
-			}
-			seenNew[key] = true
 		default:
 			k, ok := byKey[key]
 			if !ok {
@@ -180,10 +176,16 @@ func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Probl
 				l.How = "name"
 			}
 		}
+		// A new team must not take a key a known team or another row holds:
+		// name keys are unique and an alias must answer to one team.
+		_, taken := byKey[key]
+		if l.How != "" && (seenKey[key] || seenID[l.TeamID] || l.How == "new" && taken) {
+			add(Problem{Code: "duplicate_team", Name: t.Name})
+		}
+		if l.How != "" {
+			seenKey[key] = true
+		}
 		if l.TeamID != 0 {
-			if seenID[l.TeamID] {
-				add(Problem{Code: "duplicate_team", Name: t.Name})
-			}
 			seenID[l.TeamID] = true
 		}
 

@@ -77,6 +77,38 @@ func TestPlanNew(t *testing.T) {
 	require.Equal(t, []Problem{{Row: 2, Code: "duplicate_team", Name: "brand new"}}, problems)
 }
 
+func TestPlanNewCollides(t *testing.T) {
+	known := []KnownTeam{{ID: 14, Name: "Top 10", Keys: []string{"top 10", "top 9"}}, darkHorse}
+	tests := []struct {
+		name  string
+		teams []UploadTeam
+	}{
+		{"known name", []UploadTeam{{Name: "DARK HORSE", Scores: scores(5), Match: &Match{New: true}}}},
+		{"known alias", []UploadTeam{{Name: "top 9", Scores: scores(5), Match: &Match{New: true}}}},
+		{"row resolved by name", []UploadTeam{
+			{Name: "Top 10", Scores: scores(5)},
+			{Name: "Dark Horse", Scores: scores(5), Match: &Match{New: true}},
+		}},
+		{"row resolved by match", []UploadTeam{
+			{Name: "Drak", Scores: scores(5), Match: &Match{TeamID: 1, Remember: true}},
+			{Name: "Top 10", Scores: scores(5)},
+			{Name: "drak", Scores: scores(5), Match: &Match{New: true}},
+		}},
+		{"new before match", []UploadTeam{
+			{Name: "drak", Scores: scores(5), Match: &Match{New: true}},
+			{Name: "Top 10", Scores: scores(5)},
+			{Name: "Drak", Scores: scores(5), Match: &Match{TeamID: 1, Remember: true}},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, problems := plan(t, known, tt.teams...)
+			last := len(tt.teams)
+			require.Equal(t, []Problem{{Row: last, Code: "duplicate_team", Name: tt.teams[last-1].Name}}, problems)
+		})
+	}
+}
+
 func TestPlanUnmatched(t *testing.T) {
 	_, problems := plan(t, []KnownTeam{darkHorse}, UploadTeam{Name: "Nobody", Scores: scores(5)})
 	require.Equal(t, []Problem{{Row: 1, Code: "unmatched_name", Name: "Nobody"}}, problems)
