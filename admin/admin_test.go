@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"database/sql"
+	"html"
 	"io"
 	"log/slog"
 	"net"
@@ -567,6 +568,78 @@ func TestScoresFormRows(t *testing.T) {
 
 	page = f.get(t, "/admin/nights/2026-11-24?rows=100000").Body.String()
 	require.NotContains(t, page, `name="name4"`, "bounded")
+}
+
+// formFields reads the fields a browser would submit from the form whose
+// action is action.
+func formFields(t *testing.T, page, action string) url.Values {
+	t.Helper()
+
+	_, form, ok := strings.Cut(page, `action="`+action+`"`)
+	require.True(t, ok, action)
+	form, _, ok = strings.Cut(form, "</form>")
+	require.True(t, ok, action)
+
+	// attr is an attribute's value, "" when absent.
+	attr := func(tag, name string) string {
+		m := regexp.MustCompile(`\s` + name + `="([^"]*)"`).FindStringSubmatch(tag)
+		if m == nil {
+			return ""
+		}
+
+		return html.UnescapeString(m[1])
+	}
+
+	v := url.Values{}
+	for _, tag := range regexp.MustCompile(`<input[^>]*>`).FindAllString(form, -1) {
+		v.Set(attr(tag, "name"), attr(tag, "value"))
+	}
+
+	for _, m := range regexp.MustCompile(`(?s)<select([^>]*)>(.*?)</select>`).FindAllStringSubmatch(form, -1) {
+		opts := regexp.MustCompile(`<option[^>]*>`).FindAllString(m[2], -1)
+		require.NotEmpty(t, opts)
+
+		pick := opts[0]
+		for _, o := range opts {
+			if strings.Contains(o, " selected") {
+				pick = o
+			}
+		}
+
+		v.Set(attr(m[1], "name"), attr(pick, "value"))
+	}
+
+	return v
+}
+
+// Saving the form as shown changes nothing: unrecorded rounds, caps,
+// players, raw names and totals-only rows all survive.
+func TestScoresFormRoundTrip(t *testing.T) {
+	f := newAdmin(t)
+	ctx := t.Context()
+	dbtest.Night(t, f.db, "2026-11-24", false)
+	geen := dbtest.Team(t, f.db, "Geen Idee")
+	kwv := dbtest.Team(t, f.db, "KWV")
+
+	require.NoError(t, f.db.SetRoundCaps(ctx, dbsqlc.SetRoundCapsParams{Date: "2026-11-24", RoundCaps: sql.NullString{String: "[100,120,100]", Valid: true}}))
+	require.NoError(t, f.db.InsertResult(ctx, dbsqlc.InsertResultParams{
+		Date: "2026-11-24", TeamID: geen, Tenths: 175, Rounds: sql.NullString{String: "[90,null,85]", Valid: true},
+		Players: sql.NullInt64{Int64: 7, Valid: true}, BigTeam: 1, RawName: "geen ide",
+	}))
+	require.NoError(t, f.db.InsertResult(ctx, dbsqlc.InsertResultParams{Date: "2026-11-24", TeamID: kwv, Tenths: 545, RawName: "K.W.V."}))
+
+	before, err := f.db.ListNightResultsFull(ctx, "2026-11-24")
+	require.NoError(t, err)
+
+	v := formFields(t, f.get(t, "/admin/nights/2026-11-24").Body.String(), "/admin/nights/2026-11-24/scores")
+	w := f.raw(t, http.MethodPost, "/admin/nights/2026-11-24/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+
+	after, err := f.db.ListNightResultsFull(ctx, "2026-11-24")
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	require.Equal(t, `[90,null,85]`, after[1].Rounds.String, "highest total first")
+	require.Equal(t, "[100,120,100]", f.night(t, "2026-11-24").RoundCaps.String)
 }
 
 func TestScoresFormProblems(t *testing.T) {
