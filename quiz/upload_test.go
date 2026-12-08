@@ -66,6 +66,19 @@ func TestPlanMatch(t *testing.T) {
 	require.Equal(t, []Problem{{Row: 1, Code: "unknown_team", Name: "X"}}, problems)
 }
 
+// Remembering a spelling another team answers to would make it answer to two.
+func TestPlanRememberTaken(t *testing.T) {
+	known := []KnownTeam{darkHorse, {ID: 14, Name: "Top 10", Keys: []string{"top 10", "top 9"}}}
+	for _, name := range []string{"TOP 10", "top 9"} {
+		_, problems := plan(t, known, UploadTeam{Name: name, Scores: scores(5), Match: &Match{TeamID: 1, Remember: true}})
+		require.Equal(t, []Problem{{Row: 1, Code: "duplicate_team", Name: name}}, problems, name)
+	}
+
+	lines, problems := plan(t, known, UploadTeam{Name: "Top 9", Scores: scores(5), Match: &Match{TeamID: 14, Remember: true}})
+	require.Empty(t, problems)
+	require.False(t, lines[0].Remember, "already its own spelling: nothing to remember")
+}
+
 func TestPlanNew(t *testing.T) {
 	lines, problems := plan(t, nil, UploadTeam{Name: "Brand New", Scores: scores(5), Match: &Match{New: true}})
 	require.Empty(t, problems)
