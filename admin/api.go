@@ -78,7 +78,8 @@ func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string,
 	}
 
 	lines, caps, problems := quiz.Plan(u, known, stored)
-	rep.Rows, rep.Caps = lines, points(caps)
+	// A copy: replaceResults gives new teams ids, which a dry run rolls back.
+	rep.Rows, rep.Caps = slices.Clone(lines), points(caps)
 
 	for _, l := range lines {
 		if l.How == "new" {
@@ -130,7 +131,7 @@ func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string,
 		return rep, errDiscard
 	}
 
-	rep.Version, rep.Saved = rand.Text(), true
+	rep.Rows, rep.Version, rep.Saved = lines, rand.Text(), true
 
 	return rep, q.SetVersion(ctx, dbsqlc.SetVersionParams{Date: date, Version: rep.Version})
 }
@@ -161,19 +162,21 @@ func settleTiebreak(ctx context.Context, q *dbsqlc.Queries, n dbsqlc.Night, date
 }
 
 // replaceResults stores lines as the night's results, creating new teams and
-// remembered aliases first.
+// remembered aliases first. A new team's line gets its id.
 func replaceResults(ctx context.Context, q *dbsqlc.Queries, date string, lines []quiz.Line) error {
 	if err := q.DeleteResults(ctx, date); err != nil {
 		return err
 	}
 
-	for _, l := range lines {
+	for i, l := range lines {
 		id := l.TeamID
 		if l.How == "new" {
 			var err error
 			if id, err = q.CreateTeam(ctx, dbsqlc.CreateTeamParams{Name: l.Team, NameKey: quiz.Key(l.Name)}); err != nil {
 				return err
 			}
+
+			lines[i].TeamID = id
 		}
 
 		if l.Remember {

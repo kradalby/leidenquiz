@@ -102,6 +102,7 @@ func TestAPIUploadCreatesNight(t *testing.T) {
 	require.False(t, rep.Saved)
 	require.Empty(t, rep.Version)
 	require.Equal(t, []string{"Geen Idee", "KWV"}, rep.NewTeams)
+	require.Zero(t, rep.Rows[0].TeamID, "a dry run creates no team")
 	_, err := f.db.GetNight(t.Context(), "2026-11-24")
 	require.ErrorIs(t, err, sql.ErrNoRows, "a dry run writes nothing")
 	require.Zero(t, f.changed)
@@ -113,6 +114,7 @@ func TestAPIUploadCreatesNight(t *testing.T) {
 	require.NotEmpty(t, rep.Version)
 	require.Equal(t, int64(2), count(t, f, "2026-11-24"))
 	require.Equal(t, 1, f.changed)
+	require.Equal(t, dbtest.Team(t, f.db, "KWV"), rep.Rows[1].TeamID, "saved rows name the new team")
 
 	w = f.get(t, "/admin/api/nights/2026-11-24")
 	require.Equal(t, http.StatusOK, w.Code)
