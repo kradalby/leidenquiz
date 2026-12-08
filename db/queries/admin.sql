@@ -126,3 +126,8 @@ ORDER BY a.date;
 SELECT date FROM results WHERE team_id = sqlc.arg(id)
 UNION
 SELECT date FROM nights WHERE tiebreak_team_id = sqlc.arg(id);
+
+-- name: RenewVersions :exec
+-- A team edit can change how any pending upload's names match, so every
+-- night's dry run goes stale; team edits are rare.
+UPDATE nights SET version = lower(hex(randomblob(16)));
