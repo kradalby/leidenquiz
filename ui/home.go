@@ -268,7 +268,7 @@ func seasonTop(h Home) elem.Node {
 			elem.Span(attrs.Props{attrs.Class: "inline-flex size-8 flex-none items-center justify-center rounded-full font-semibold " + badge}, elem.Text(itoa(r.Rank))),
 			elem.Span(attrs.Props{attrs.Class: "min-w-0 flex-1 font-semibold break-words"}, elem.Text(r.Name)),
 			elem.Span(attrs.Props{attrs.Class: "hidden text-[15px] text-muted sm:inline"}, elem.Text(plural(r.Wins, "win", "wins"))),
-			elem.Span(attrs.Props{attrs.Class: "w-16 text-right tabular-nums"}, elem.Text(Points(r.Half))),
+			elem.Span(attrs.Props{attrs.Class: "w-16 text-right tabular-nums"}, elem.Text(Points(r.Tenths))),
 		))
 	}
 

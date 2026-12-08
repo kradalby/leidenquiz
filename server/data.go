@@ -103,7 +103,7 @@ func publicResults(ctx context.Context, q *dbsqlc.Queries, from, to string) ([]q
 		}
 
 		n := &nights[len(nights)-1]
-		n.Results = append(n.Results, quiz.Result{Date: r.Date, TeamID: r.TeamID, Team: r.TeamName, Half: r.Halfpoints, Big: r.BigTeam != 0})
+		n.Results = append(n.Results, quiz.Result{Date: r.Date, TeamID: r.TeamID, Team: r.TeamName, Tenths: r.Tenths, Big: r.BigTeam != 0})
 	}
 
 	return nights, nil
@@ -142,7 +142,7 @@ func summaries(ctx context.Context, q *dbsqlc.Queries, season int, nights []quiz
 		if id, won := quiz.Winner(night); won {
 			for _, r := range night.Results {
 				if r.TeamID == id {
-					sum.Winner, sum.WinnerHalf = r.Team, r.Half
+					sum.Winner, sum.WinnerTenths = r.Team, r.Tenths
 				}
 			}
 		}
@@ -260,7 +260,7 @@ func roundData(ctx context.Context, q *dbsqlc.Queries, date string) (ui.Round, e
 
 		for _, r := range night.Results {
 			rd.Results = append(rd.Results, ui.Placed{
-				Place: places[r.TeamID], Name: r.Team, Half: r.Half, Big: r.Big, Winner: won && r.TeamID == winner,
+				Place: places[r.TeamID], Name: r.Team, Tenths: r.Tenths, Big: r.Big, Winner: won && r.TeamID == winner,
 			})
 		}
 

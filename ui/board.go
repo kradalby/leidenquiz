@@ -17,8 +17,8 @@ type NightSummary struct {
 	Quizmaster string
 	Teams      int
 	// Winner is empty when the night had none.
-	Winner     string
-	WinnerHalf int64
+	Winner       string
+	WinnerTenths int64
 }
 
 // Board is the leaderboard's data.
@@ -126,7 +126,7 @@ func boardHead(b Board) elem.Node {
 }
 
 func score(r quiz.Row) string {
-	return Points(r.Half) + " points · " + plural(r.Wins, "win", "wins")
+	return Points(r.Tenths) + " points · " + plural(r.Wins, "win", "wins")
 }
 
 func podium(b Board) elem.Node {
@@ -230,10 +230,10 @@ func table(b Board) elem.Node {
 		rows = append(rows, elem.Tr(attrs.Props{attrs.Class: "border-t border-line-soft"},
 			elem.Td(attrs.Props{attrs.Class: "py-3.5 pr-2 pl-5 text-muted"}, elem.Text(itoa(r.Rank))),
 			elem.Td(attrs.Props{attrs.Class: "px-2 py-3.5 font-semibold"}, name...),
-			num(Points(r.Half), !b.ByWins),
+			num(Points(r.Tenths), !b.ByWins),
 			num(itoa(r.Wins), b.ByWins),
 			elem.Td(attrs.Props{attrs.Class: "px-2 py-3.5 text-right text-muted"}, elem.Text(itoa(r.Played))),
-			elem.Td(attrs.Props{attrs.Class: "px-2 py-3.5 text-right text-muted"}, elem.Text(Avg(r.AvgHalf()))),
+			elem.Td(attrs.Props{attrs.Class: "px-2 py-3.5 text-right text-muted"}, elem.Text(Avg(r.AvgTenths()))),
 			elem.Td(attrs.Props{attrs.Class: "py-3.5 pr-5 pl-6"}, elem.Span(attrs.Props{attrs.Class: "inline-flex gap-1"}, chips...)),
 		))
 	}
@@ -281,7 +281,7 @@ func nightCard(n NightSummary) elem.Node {
 
 	winner := "No winner"
 	if n.Winner != "" {
-		winner = n.Winner + ", " + Points(n.WinnerHalf)
+		winner = n.Winner + ", " + Points(n.WinnerTenths)
 	}
 
 	return elem.A(attrs.Props{

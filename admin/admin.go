@@ -462,7 +462,7 @@ func (a *Admin) nightView(ctx context.Context, date string) (ui.AdminNight, erro
 
 		nr := make([]quiz.Result, 0, len(results))
 		for _, r := range results {
-			nr = append(nr, quiz.Result{TeamID: r.TeamID, Team: r.TeamName, Half: r.Halfpoints, Big: r.BigTeam != 0})
+			nr = append(nr, quiz.Result{TeamID: r.TeamID, Team: r.TeamName, Tenths: r.Tenths, Big: r.BigTeam != 0})
 		}
 
 		if leaders := quiz.Leaders(nr); len(leaders) > 1 {
@@ -744,7 +744,7 @@ func leaders(ctx context.Context, q *dbsqlc.Queries, date string) ([]int64, erro
 
 	rs := make([]quiz.Result, 0, len(rows))
 	for _, r := range rows {
-		rs = append(rs, quiz.Result{TeamID: r.TeamID, Half: r.Halfpoints, Big: r.BigTeam != 0})
+		rs = append(rs, quiz.Result{TeamID: r.TeamID, Tenths: r.Tenths, Big: r.BigTeam != 0})
 	}
 
 	return quiz.Leaders(rs), nil

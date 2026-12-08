@@ -1,13 +1,14 @@
 package quiz
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
 func res(date string, id int64, name string, points float64, big bool) Result {
-	return Result{Date: date, TeamID: id, Team: name, Half: int64(points * 2), Big: big}
+	return Result{Date: date, TeamID: id, Team: name, Tenths: int64(math.Round(points * 10)), Big: big}
 }
 
 func TestPlaces(t *testing.T) {
@@ -84,9 +85,9 @@ func TestStandings(t *testing.T) {
 
 	byPoints := Standings(nights, false)
 	require.Equal(t, []Row{
-		{Rank: 1, TeamID: 2, Name: "Conquistadors", Half: 276, Wins: 1, Played: 2, Last: []int{3, 1}},
-		{Rank: 2, TeamID: 3, Name: "The Know-It-Ales", Half: 260, Wins: 0, Played: 2, Last: []int{1, 2}},
-		{Rank: 3, TeamID: 1, Name: "Quizzly Bears", Half: 256, Wins: 1, Played: 2, Last: []int{2, 2}},
+		{Rank: 1, TeamID: 2, Name: "Conquistadors", Tenths: 1380, Wins: 1, Played: 2, Last: []int{3, 1}},
+		{Rank: 2, TeamID: 3, Name: "The Know-It-Ales", Tenths: 1300, Wins: 0, Played: 2, Last: []int{1, 2}},
+		{Rank: 3, TeamID: 1, Name: "Quizzly Bears", Tenths: 1280, Wins: 1, Played: 2, Last: []int{2, 2}},
 	}, byPoints)
 
 	byWins := Standings(nights, true)
