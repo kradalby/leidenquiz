@@ -1477,7 +1477,7 @@ func (a *Admin) mergeTeam(w http.ResponseWriter, r *http.Request) {
 			func() error { return q.MoveResults(ctx, dbsqlc.MoveResultsParams{Into: into.ID, From: from.ID}) },
 			func() error { return q.MoveAliases(ctx, dbsqlc.MoveAliasesParams{Into: into.ID, From: from.ID}) },
 			func() error {
-				return q.ClearTiebreakTeam(ctx, dbsqlc.ClearTiebreakTeamParams{Into: ids(into.ID), From: ids(from.ID)})
+				return q.MoveTiebreak(ctx, dbsqlc.MoveTiebreakParams{Into: ids(into.ID), From: ids(from.ID)})
 			},
 			func() error { return q.DeleteTeam(ctx, from.ID) },
 			func() error {
