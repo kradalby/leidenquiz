@@ -12,7 +12,7 @@ import (
 type Placed struct {
 	Place  int
 	Name   string
-	Half   int64
+	Tenths int64
 	Big    bool
 	Winner bool
 }
@@ -84,7 +84,7 @@ func results(rs []Placed) elem.Node {
 		rows = append(rows, elem.Tr(attrs.Props{attrs.Class: "border-t border-line-soft"},
 			elem.Td(attrs.Props{attrs.Class: "w-12 py-3.5 pr-2 pl-5"}, placeChip(r.Place)),
 			elem.Td(attrs.Props{attrs.Class: "px-2 py-3.5 font-semibold"}, name...),
-			elem.Td(attrs.Props{attrs.Class: "py-3.5 pr-5 pl-2 text-right"}, elem.Text(Points(r.Half))),
+			elem.Td(attrs.Props{attrs.Class: "py-3.5 pr-5 pl-2 text-right"}, elem.Text(Points(r.Tenths))),
 		))
 	}
 

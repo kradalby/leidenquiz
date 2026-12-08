@@ -3,6 +3,7 @@ package dbtest
 
 import (
 	"database/sql"
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -64,7 +65,7 @@ func Night(tb testing.TB, d *db.DB, date string, released bool, scores ...Score)
 		}
 
 		require.NoError(tb, d.InsertResult(ctx, dbsqlc.InsertResultParams{
-			Date: date, TeamID: id, Halfpoints: int64(s.Points * 2), Rounds: sql.NullString{}, BigTeam: big, RawName: s.Team,
+			Date: date, TeamID: id, Tenths: int64(math.Round(s.Points * 10)), Rounds: sql.NullString{}, BigTeam: big, RawName: s.Team,
 		}))
 	}
 }

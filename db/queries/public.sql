@@ -19,7 +19,7 @@ SELECT * FROM nights WHERE date = ?;
 
 -- name: ListReleasedResults :many
 -- Results of published nights in [from, to), for standings.
-SELECT r.date, r.team_id, t.name AS team_name, r.halfpoints, r.big_team, n.tiebreak_team_id
+SELECT r.date, r.team_id, t.name AS team_name, r.tenths, r.big_team, n.tiebreak_team_id
 FROM results r
 JOIN nights n ON n.date = r.date
 JOIN teams t ON t.id = r.team_id

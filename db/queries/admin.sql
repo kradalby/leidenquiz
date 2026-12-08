@@ -38,7 +38,7 @@ LIMIT ?;
 INSERT INTO teams (name, name_key) VALUES (?, ?) RETURNING id;
 
 -- name: InsertResult :exec
-INSERT INTO results (date, team_id, halfpoints, rounds, big_team, raw_name) VALUES (?, ?, ?, ?, ?, ?);
+INSERT INTO results (date, team_id, tenths, rounds, big_team, raw_name) VALUES (?, ?, ?, ?, ?, ?);
 
 -- name: SetSeasonNote :exec
 INSERT INTO seasons (year, note) VALUES (?, ?) ON CONFLICT (year) DO UPDATE SET note = excluded.note;
@@ -60,7 +60,7 @@ DELETE FROM nights WHERE date = ?;
 
 -- name: ListNightResults :many
 -- Every result of one night, published or not, for admin checks.
-SELECT r.team_id, t.name AS team_name, r.halfpoints, r.big_team
+SELECT r.team_id, t.name AS team_name, r.tenths, r.big_team
 FROM results r JOIN teams t ON t.id = r.team_id
 WHERE r.date = ?
-ORDER BY r.halfpoints DESC, t.name;
+ORDER BY r.tenths DESC, t.name;
