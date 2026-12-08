@@ -437,6 +437,20 @@ func (q *Queries) MoveResults(ctx context.Context, arg MoveResultsParams) error 
 	return err
 }
 
+const moveTiebreak = `-- name: MoveTiebreak :exec
+UPDATE nights SET tiebreak_team_id = ?1 WHERE tiebreak_team_id = ?2
+`
+
+type MoveTiebreakParams struct {
+	Into sql.NullInt64 `db:"into"`
+	From sql.NullInt64 `db:"from"`
+}
+
+func (q *Queries) MoveTiebreak(ctx context.Context, arg MoveTiebreakParams) error {
+	_, err := q.db.ExecContext(ctx, moveTiebreak, arg.Into, arg.From)
+	return err
+}
+
 const renameTeam = `-- name: RenameTeam :exec
 UPDATE teams SET name = ?, name_key = ? WHERE id = ?
 `
