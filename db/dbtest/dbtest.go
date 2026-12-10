@@ -54,7 +54,7 @@ func Night(tb testing.TB, d *db.DB, date string, released bool, scores ...Score)
 	tb.Helper()
 
 	ctx := tb.Context()
-	require.NoError(tb, d.EnsureNight(ctx, dbsqlc.EnsureNightParams{Date: date, Version: date}))
+	require.NoError(tb, d.EnsureNight(ctx, date))
 
 	if released {
 		require.NoError(tb, d.SetReleased(ctx, dbsqlc.SetReleasedParams{Date: date, Released: 1}))
@@ -111,7 +111,7 @@ func Music(tb testing.TB, d *db.DB, date, theme string, n int) {
 	tb.Helper()
 
 	ctx := tb.Context()
-	require.NoError(tb, d.EnsureNight(ctx, dbsqlc.EnsureNightParams{Date: date, Version: date}))
+	require.NoError(tb, d.EnsureNight(ctx, date))
 	require.NoError(tb, d.SetNightInfo(ctx, dbsqlc.SetNightInfoParams{
 		Date: date, MusicTheme: sql.NullString{String: theme, Valid: true},
 	}))

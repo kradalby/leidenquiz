@@ -10,7 +10,12 @@ CREATE TABLE settings (
   map_url TEXT NOT NULL,
   booking_url TEXT NOT NULL,
   default_room TEXT NOT NULL,
-  upload_prompt TEXT NOT NULL DEFAULT ''
+  upload_prompt TEXT NOT NULL DEFAULT '',
+  -- Random; renewed by every admin write that could change what an upload
+  -- dry run said, so a stale review is refused. One for all nights: a team
+  -- edit changes how any night's names match, and a night without a row has
+  -- nothing else to hold it.
+  version TEXT NOT NULL DEFAULT (lower(hex(randomblob(16))))
 ) STRICT;
 
 CREATE TABLE teams (
@@ -37,9 +42,6 @@ CREATE TABLE nights (
   played_room TEXT,
   played_time TEXT CHECK (played_time IS NULL OR played_time GLOB '[0-2][0-9]:[0-5][0-9]'),
   released INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1)),
-  -- Random; new on create and on every results write, so a stale import
-  -- review is refused.
-  version TEXT NOT NULL,
   tiebreak_team_id INTEGER REFERENCES teams (id),
   music_theme TEXT,
   playlist_url TEXT,

@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -28,15 +32,24 @@ func known(name string, points ...float64) team {
 func scores(points ...float64) map[string]float64 {
 	m := map[string]float64{}
 	for i, p := range points {
-		m[string(rune('1'+i))] = p
+		m[strconv.Itoa(i+1)] = p
 	}
 
 	return m
 }
 
-// put uploads body to a night and decodes the report.
+// put uploads body to a night and decodes the report. A body without a
+// version gets the current one, as if from a dry run just before.
 func (f *fixture) put(t *testing.T, date, query string, body any) (*httptest.ResponseRecorder, Report) {
 	t.Helper()
+
+	if m, ok := body.(team); ok {
+		if _, ok := m["version"]; !ok {
+			m = maps.Clone(m)
+			m["version"] = f.version(t)
+			body = m
+		}
+	}
 
 	b, err := json.Marshal(body)
 	require.NoError(t, err)
@@ -100,14 +113,14 @@ func TestAPIUploadCreatesNight(t *testing.T) {
 	w, rep := f.put(t, "2026-11-24", "?dry_run=1", body)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.False(t, rep.Saved)
-	require.Empty(t, rep.Version)
+	require.Equal(t, f.version(t), rep.Version, "a new night has a version too")
 	require.Equal(t, []string{"Geen Idee", "KWV"}, rep.NewTeams)
 	require.Zero(t, rep.Rows[0].TeamID, "a dry run creates no team")
 	_, err := f.db.GetNight(t.Context(), "2026-11-24")
 	require.ErrorIs(t, err, sql.ErrNoRows, "a dry run writes nothing")
 	require.Zero(t, f.changed)
 
-	body["version"] = ""
+	body["version"] = rep.Version
 	w, rep = f.put(t, "2026-11-24", "", body)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.True(t, rep.Saved)
@@ -205,7 +218,7 @@ func TestAPIPublishedTiebreak(t *testing.T) {
 	a, b := dbtest.Team(t, f.db, "A"), dbtest.Team(t, f.db, "B")
 	require.NoError(t, f.db.SetTiebreak(t.Context(), dbsqlc.SetTiebreakParams{Date: "2026-11-24", TiebreakTeamID: sql.NullInt64{Int64: a, Valid: true}}))
 
-	w, rep := f.put(t, "2026-11-24", "", team{"version": "2026-11-24", "teams": []team{known("A", 6), known("B", 7), known("C", 5)}})
+	w, rep := f.put(t, "2026-11-24", "", team{"teams": []team{known("A", 6), known("B", 7), known("C", 5)}})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	n := f.night(t, "2026-11-24")
 	require.False(t, n.TiebreakTeamID.Valid, "A no longer ties")
@@ -237,9 +250,196 @@ func TestAPIQlimasterFile(t *testing.T) {
 		t.(map[string]any)["match"] = team{"new": true}
 	}
 
+	body["version"] = f.version(t) // the file's own numeric one is replaced
 	w, rep := f.put(t, "2026-06-09", "", body)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.True(t, rep.Saved)
 	require.Equal(t, int64(18), count(t, f, "2026-06-09"))
 	require.Equal(t, "[150,150,150,150,150,150,150,150]", f.night(t, "2026-06-09").RoundCaps.String)
+}
+
+func TestAPIDryRunValues(t *testing.T) {
+	f := newAdmin(t)
+	body := team{"teams": []team{newTeam("A", 5)}}
+
+	for _, q := range []string{"?dry_run=yes", "?dry_run=", "?dry_run=2"} {
+		w, _ := f.put(t, "2026-11-24", q, body)
+		require.Equal(t, http.StatusBadRequest, w.Code, q)
+		require.JSONEq(t, `{"error":"bad_dry_run"}`, w.Body.String(), q)
+	}
+
+	for _, q := range []string{"?dry_run=true", "?dry_run=1", "?dry_run=TRUE"} {
+		w, rep := f.put(t, "2026-11-24", q, body)
+		require.Equal(t, http.StatusOK, w.Code, q)
+		require.False(t, rep.Saved, q)
+	}
+
+	_, err := f.db.GetNight(t.Context(), "2026-11-24")
+	require.ErrorIs(t, err, sql.ErrNoRows, "nothing was saved")
+	require.Zero(t, f.changed)
+
+	w, rep := f.put(t, "2026-11-24", "?dry_run=false", body)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.True(t, rep.Saved)
+}
+
+func TestAPIBody(t *testing.T) {
+	f := newAdmin(t)
+	put := func(body string) *httptest.ResponseRecorder {
+		return f.raw(t, http.MethodPut, "/admin/api/nights/2026-11-24/results", "application/json", strings.NewReader(body))
+	}
+
+	one := `{"version":"` + f.version(t) + `","teams":[{"name":"A","scores":{"1":5},"match":{"new":true}}]}`
+
+	w := put(one + one)
+	require.Equal(t, http.StatusBadRequest, w.Code, "two documents")
+	require.JSONEq(t, `{"error":"bad_json"}`, w.Body.String())
+
+	w = put(one + " x")
+	require.Equal(t, http.StatusBadRequest, w.Code, "trailing data")
+
+	w = put(`{"config":{"rounds":"8"},"teams":[]}`)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	require.JSONEq(t, `{"error":"bad_json","field":"config.rounds"}`, w.Body.String())
+
+	w = put(`{"teams":[` + strings.Repeat(`{"name":"A"},`, maxUpload/12) + `{}]}`)
+	require.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+	require.JSONEq(t, `{"error":"too_large"}`, w.Body.String())
+
+	require.Zero(t, f.changed)
+
+	w = put(one + "\n")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+}
+
+// Lists are [] when empty, never null.
+func TestAPIEmptyLists(t *testing.T) {
+	f := newAdmin(t)
+
+	w, _ := f.put(t, "2026-11-24", "?dry_run=1", team{"teams": []team{}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), `"rows":[]`)
+
+	w, _ = f.put(t, "2026-11-24", "?dry_run=1", team{"teams": []team{newTeam("A", 5)}})
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Contains(t, w.Body.String(), `"perfect_rounds":[]`)
+	require.Contains(t, w.Body.String(), `"rounds":[5]`)
+}
+
+// A blank cell sent as null is unrecorded, and round keys past 9 work.
+func TestAPIRounds(t *testing.T) {
+	f := newAdmin(t)
+	sc := team{}
+	for k := 1; k <= 30; k++ {
+		sc[strconv.Itoa(k)] = 0
+	}
+
+	sc["2"] = nil
+	sc["10"] = 10
+
+	w, _ := f.put(t, "2026-11-24", "", team{"teams": []team{{"name": "A", "scores": sc, "match": team{"new": true}}}})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	rows, err := f.db.ListNightResultsFull(t.Context(), "2026-11-24")
+	require.NoError(t, err)
+
+	var rounds []*int64
+	require.NoError(t, json.Unmarshal([]byte(rows[0].Rounds.String), &rounds))
+	require.Len(t, rounds, 30)
+	require.Nil(t, rounds[1])
+	require.Equal(t, int64(100), *rounds[9])
+}
+
+// A dry run of a date with no night still goes stale when a team edit
+// changes how its names match.
+func TestAPIStaleNewNight(t *testing.T) {
+	f := newAdmin(t)
+	a, b := dbtest.Team(t, f.db, "A"), dbtest.Team(t, f.db, "B")
+	require.NoError(t, f.db.InsertAlias(t.Context(), dbsqlc.InsertAliasParams{Spelling: "zed", TeamID: a}))
+
+	body := team{"teams": []team{known("Zed", 5)}}
+	w, rep := f.put(t, "2026-11-24", "?dry_run=1", body)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, a, rep.Rows[0].TeamID)
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(a, "unalias"), "unalias", url.Values{"spelling": {"zed"}}).Code)
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(b, "alias"), "alias", url.Values{"spelling": {"zed"}}).Code)
+
+	body["version"] = rep.Version
+	w, _ = f.put(t, "2026-11-24", "", body)
+	require.Equal(t, http.StatusConflict, w.Code)
+	require.Zero(t, count(t, f, "2026-11-24"))
+}
+
+// Approving an old dry run must not undo admin edits made since.
+func TestAPIStaleAfterAdminEdits(t *testing.T) {
+	for _, e := range []struct{ path, form, box string }{
+		{"/admin/nights/2026-11-24/delete", "delete", "confirm-night"},
+		{"/admin/nights/2026-11-24/delete-results", "delete-results", "confirm"},
+	} {
+		t.Run(e.form, func(t *testing.T) {
+			f := newAdmin(t)
+			dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 60})
+
+			body := team{"teams": []team{known("A", 5)}}
+			_, rep := f.put(t, "2026-11-24", "?dry_run=1", body)
+
+			require.Equal(t, http.StatusSeeOther, f.post(t, e.path, e.form, url.Values{e.box: {"1"}}).Code)
+
+			body["version"] = rep.Version
+			w, _ := f.put(t, "2026-11-24", "", body)
+			require.Equal(t, http.StatusConflict, w.Code)
+			require.Zero(t, count(t, f, "2026-11-24"), "nothing came back")
+		})
+	}
+}
+
+// A dry run leaves a stored night as it was and ignores the version.
+func TestAPIDryRunStoredNight(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", true, dbtest.Score{Team: "A", Points: 7}, dbtest.Score{Team: "B", Points: 7})
+	a := dbtest.Team(t, f.db, "A")
+	require.NoError(t, f.db.SetTiebreak(t.Context(), dbsqlc.SetTiebreakParams{Date: "2026-11-24", TiebreakTeamID: sql.NullInt64{Int64: a, Valid: true}}))
+
+	before, version := f.night(t, "2026-11-24"), f.version(t)
+
+	row := known("Bee", 9)
+	row["match"] = team{"new": true}
+	w, rep := f.put(t, "2026-11-24", "?dry_run=1", team{"version": "old", "config": team{"max_points": 9}, "teams": []team{known("A", 1), row}})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.False(t, rep.Saved)
+
+	require.Equal(t, before, f.night(t, "2026-11-24"))
+	require.Equal(t, version, f.version(t))
+	require.Equal(t, int64(2), count(t, f, "2026-11-24"))
+	require.Empty(t, aliases(t, f))
+}
+
+func TestAPITiebreak(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", true,
+		dbtest.Score{Team: "A", Points: 7}, dbtest.Score{Team: "B", Points: 7}, dbtest.Score{Team: "C", Points: 5})
+	a, c := dbtest.Team(t, f.db, "A"), dbtest.Team(t, f.db, "C")
+	require.NoError(t, f.db.SetTiebreak(t.Context(), dbsqlc.SetTiebreakParams{Date: "2026-11-24", TiebreakTeamID: sql.NullInt64{Int64: a, Valid: true}}))
+
+	// A alone in front: the pick from the old tie goes.
+	w, _ := f.put(t, "2026-11-24", "", team{"teams": []team{known("A", 8), known("B", 7), known("C", 5)}})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.False(t, f.night(t, "2026-11-24").TiebreakTeamID.Valid)
+
+	// A now ties C: nobody decided that tie.
+	tie := team{"teams": []team{known("A", 8), known("B", 7), known("C", 8)}}
+	w, rep := f.put(t, "2026-11-24", "", tie)
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Equal(t, "tiebreak_needed", rep.Errors[0].Code)
+
+	tie["tiebreak_team_id"] = dbtest.Team(t, f.db, "B")
+	w, rep = f.put(t, "2026-11-24", "", tie)
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code, "B is not tied for first")
+	require.Equal(t, "bad_tiebreak", rep.Errors[0].Code)
+
+	tie["tiebreak_team_id"] = c
+	w, _ = f.put(t, "2026-11-24", "", tie)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, c, f.night(t, "2026-11-24").TiebreakTeamID.Int64)
 }
