@@ -22,6 +22,7 @@ import (
 	"github.com/kradalby/leidenquiz/db"
 	"github.com/kradalby/leidenquiz/db/dbsqlc"
 	"github.com/kradalby/leidenquiz/db/dbtest"
+	"github.com/kradalby/leidenquiz/quiz"
 	"github.com/kradalby/leidenquiz/server"
 	"github.com/kradalby/leidenquiz/static"
 	"github.com/kradalby/leidenquiz/ui"
@@ -92,6 +93,16 @@ func (f *fixture) post(t *testing.T, target, form string, v url.Values, headers 
 	v.Set("form", form)
 
 	return f.raw(t, http.MethodPost, target, "application/x-www-form-urlencoded", strings.NewReader(v.Encode()), headers...)
+}
+
+// version is the current one, as a dry run or the scores page gets it.
+func (f *fixture) version(t *testing.T) string {
+	t.Helper()
+
+	v, err := f.db.GetVersion(t.Context())
+	require.NoError(t, err)
+
+	return v
 }
 
 func (f *fixture) night(t *testing.T, date string) dbsqlc.Night {
@@ -227,6 +238,14 @@ func TestNightShowsPrompt(t *testing.T) {
 	require.NotContains(t, body, "{date}")
 	require.Contains(t, body, `data-copy="prompt"`)
 	require.Contains(t, body, `/static/copy.`)
+
+	// Only played nights take scores, so only they offer the prompt.
+	require.NotContains(t, f.get(t, "/admin/nights/2026-12-08").Body.String(), `data-copy="prompt"`, "future")
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-17/schedule", "schedule", url.Values{"cancelled": {"1"}}).Code)
+	require.NotContains(t, f.get(t, "/admin/nights/2026-11-17").Body.String(), `data-copy="prompt"`, "cancelled")
+
+	// The default stays on the settings page, to copy back.
+	require.Contains(t, f.get(t, "/admin/settings").Body.String(), `data-copy="default-prompt"`)
 
 	v := validSettings()
 	v.Set("upload_prompt", "{admin}/admin/api then {base}/rounds/{date}")
@@ -526,7 +545,7 @@ func TestScoresFormSaves(t *testing.T) {
 	require.Contains(t, page, `<datalist id="team-names">`)
 
 	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{
-		"version": {"2026-11-24"}, "rows": {"3"}, "rounds": {"2"}, "cap-1": {"10"}, "cap-2": {"12"},
+		"version": {f.version(t)}, "rows": {"3"}, "rounds": {"2"}, "cap-1": {"10"}, "cap-2": {"12.5"},
 		"name0": {"Geen Idee"}, "team0": {"new"}, "players0": {"4"}, "r0-1": {"9"}, "r0-2": {"8,5"},
 		"name1": {"KWV"}, "total1": {"17"},
 		"name2": {""}, "r2-1": {"3"},
@@ -542,7 +561,7 @@ func TestScoresFormSaves(t *testing.T) {
 	require.Equal(t, `[90,85]`, rows[0].Rounds.String)
 	require.Equal(t, int64(4), rows[0].Players.Int64)
 	require.Equal(t, int64(170), rows[1].Tenths)
-	require.Equal(t, `[100,120]`, f.night(t, "2026-11-24").RoundCaps.String)
+	require.Equal(t, `[100,125]`, f.night(t, "2026-11-24").RoundCaps.String, "a cap may have a decimal")
 }
 
 func TestScoresFormRows(t *testing.T) {
@@ -558,16 +577,107 @@ func TestScoresFormRows(t *testing.T) {
 	require.Contains(t, page, `name="name3"`, "a stored night offers a few more")
 	require.NotContains(t, page, `name="name4"`)
 
-	page = f.get(t, "/admin/nights/2026-11-24?rows=40").Body.String()
-	require.Contains(t, page, `name="name39"`)
-	require.NotContains(t, page, `name="name40"`)
-	require.Contains(t, page, `name="rows" type="hidden" value="40"`)
+	// show presses Show on page with the fields set as typed.
+	show := func(page string, typed url.Values) string {
+		v := formFields(t, page, "/admin/nights/2026-11-24/scores")
+		v.Set("show", "1")
 
-	page = f.get(t, "/admin/nights/2026-11-24?rows=1").Body.String()
-	require.Contains(t, page, `name="name3"`, "fewer rows never hide any")
+		for k := range typed {
+			v.Set(k, typed.Get(k))
+		}
 
-	page = f.get(t, "/admin/nights/2026-11-24?rows=100000").Body.String()
-	require.NotContains(t, page, `name="name4"`, "bounded")
+		w := f.raw(t, http.MethodPost, "/admin/nights/2026-11-24/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		return w.Body.String()
+	}
+
+	shown := show(page, url.Values{"show-rows": {"40"}, "show-rounds": {"9"}, "name1": {"Typed"}})
+	require.Contains(t, shown, `name="name39"`)
+	require.NotContains(t, shown, `name="name40"`)
+	require.Contains(t, shown, `name="rows" type="hidden" value="40"`)
+	require.Contains(t, shown, `name="r0-9"`)
+	require.Contains(t, shown, `name="name1" type="text" value="Typed"`, "Show keeps what was typed")
+	require.Zero(t, f.changed, "Show saves nothing")
+	require.Equal(t, int64(1), count(t, f, "2026-11-24"), "Show saves nothing")
+
+	shown = show(shown, url.Values{"show-rows": {"1"}, "show-rounds": {"0"}, "r1-9": {"7"}})
+	require.Contains(t, shown, `name="name1"`, "fewer rows never hide a typed one")
+	require.Contains(t, shown, `name="r1-9" type="text" value="7"`, "nor a typed round")
+	require.NotContains(t, shown, `name="name2"`)
+
+	shown = show(shown, url.Values{"show-rows": {"100000"}, "show-rounds": {"100000"}})
+	require.Contains(t, shown, `name="name199"`)
+	require.NotContains(t, shown, `name="name200"`, "bounded")
+	require.Contains(t, shown, `name="r0-30"`)
+	require.NotContains(t, shown, `name="r0-31"`, "bounded")
+}
+
+// A sheet at the row limit gets no blank rows past it, so it still saves.
+func TestScoresFormFull(t *testing.T) {
+	f := newAdmin(t)
+
+	full := make([]dbtest.Score, maxRows-2)
+	for i := range full {
+		full[i] = dbtest.Score{Team: "Team " + strconv.Itoa(i), Points: 5}
+	}
+
+	dbtest.Night(t, f.db, "2026-11-24", false, full...)
+
+	page := f.get(t, "/admin/nights/2026-11-24").Body.String()
+	require.Contains(t, page, `name="rows" type="hidden" value="200"`)
+
+	v := formFields(t, page, "/admin/nights/2026-11-24/scores")
+	w := f.raw(t, http.MethodPost, "/admin/nights/2026-11-24/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+}
+
+// The largest sheet the page offers fits the form's byte limit.
+func TestScoresFormLargest(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false)
+
+	v := url.Values{"form": {"scores"}, "version": {f.version(t)}, "rows": {strconv.Itoa(maxRows)}, "rounds": {strconv.Itoa(maxRounds)}}
+	for i := range maxRows {
+		n := strconv.Itoa(i)
+		v.Set("name"+n, strings.Repeat("é", quiz.MaxName-4)+n)
+		v.Set("team"+n, "new")
+		v.Set("players"+n, "100")
+
+		for k := 1; k <= maxRounds; k++ {
+			v.Set("r"+n+"-"+strconv.Itoa(k), "999.5")
+		}
+	}
+
+	w := f.raw(t, http.MethodPost, "/admin/nights/2026-11-24/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+	require.Equal(t, int64(maxRows), count(t, f, "2026-11-24"))
+}
+
+// A new night shows eight rounds to start with, but saves only those used.
+func TestScoresFormNewNightRounds(t *testing.T) {
+	f := newAdmin(t)
+
+	page := f.get(t, "/admin/nights/2026-11-24").Body.String()
+	require.Contains(t, page, `name="r0-8"`)
+	require.Contains(t, page, `id="show-rounds" max="30" min="0"`)
+
+	v := formFields(t, page, "/admin/nights/2026-11-24/scores")
+	v.Set("name0", "A")
+	v.Set("team0", "new")
+
+	for k := 1; k <= 5; k++ {
+		v.Set("r0-"+strconv.Itoa(k), "5")
+	}
+
+	w := f.raw(t, http.MethodPost, "/admin/nights/2026-11-24/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+	require.Equal(t, "[100,100,100,100,100]", f.night(t, "2026-11-24").RoundCaps.String)
+
+	page = f.get(t, "/admin/nights/2026-11-24").Body.String()
+	require.Contains(t, page, `id="show-rounds" max="30" min="5"`)
+	require.Contains(t, page, `<td class="p-1 px-2 text-right tabular-nums">25</td>`, "the total of round scores is shown")
+	require.NotContains(t, page, `name="total0"`, "and not sent")
 }
 
 // formFields reads the fields a browser would submit from the form whose
@@ -582,12 +692,12 @@ func formFields(t *testing.T, page, action string) url.Values {
 
 	// attr is an attribute's value, "" when absent.
 	attr := func(tag, name string) string {
-		m := regexp.MustCompile(`\s` + name + `="([^"]*)"`).FindStringSubmatch(tag)
+		m := regexp.MustCompile(`\s` + name + `=(?:"([^"]*)"|'([^']*)')`).FindStringSubmatch(tag)
 		if m == nil {
 			return ""
 		}
 
-		return html.UnescapeString(m[1])
+		return html.UnescapeString(m[1] + m[2])
 	}
 
 	v := url.Values{}
@@ -647,7 +757,7 @@ func TestScoresFormProblems(t *testing.T) {
 	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 60})
 
 	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{
-		"version": {"2026-11-24"}, "rows": {"2"}, "rounds": {"1"},
+		"version": {f.version(t)}, "rows": {"2"}, "rounds": {"1"},
 		"name0": {"A"}, "r0-1": {"5"},
 		"name1": {"Nobody"}, "r1-1": {"4"},
 	})
@@ -670,9 +780,52 @@ func TestScoresFormStale(t *testing.T) {
 		"version": {"old"}, "rows": {"1"}, "rounds": {"1"}, "name0": {"A"}, "r0-1": {"5"},
 	})
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
-	require.Contains(t, w.Body.String(), "The night changed; reload")
+	require.Contains(t, w.Body.String(), "changed elsewhere since this page was opened")
 	require.Zero(t, f.changed)
 	require.Equal(t, int64(1), count(t, f, "2026-11-24"))
+
+	// The sheet comes back as typed, with the current version: saving it
+	// again works.
+	v := formFields(t, w.Body.String(), "/admin/nights/2026-11-24/scores")
+	require.Equal(t, "5", v.Get("r0-1"))
+	require.Equal(t, f.version(t), v.Get("version"))
+	w = f.raw(t, http.MethodPost, "/admin/nights/2026-11-24/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+}
+
+// Names go as typed: an unchanged raw name is saved unchanged, and one the
+// API accepted never blocks the form.
+func TestScoresFormKeepsRawNames(t *testing.T) {
+	f := newAdmin(t)
+	ctx := t.Context()
+	dbtest.Night(t, f.db, "2026-11-24", false)
+	kwv := dbtest.Team(t, f.db, "KWV")
+	allo := dbtest.Team(t, f.db, "Allo")
+	long := strings.Repeat("x", quiz.MaxName)
+
+	require.NoError(t, f.db.InsertResult(ctx, dbsqlc.InsertResultParams{Date: "2026-11-24", TeamID: kwv, Tenths: 50, RawName: " KWV "}))
+	require.NoError(t, f.db.InsertResult(ctx, dbsqlc.InsertResultParams{Date: "2026-11-24", TeamID: allo, Tenths: 40, RawName: "'Allo 'Allo'"}))
+
+	v := formFields(t, f.get(t, "/admin/nights/2026-11-24").Body.String(), "/admin/nights/2026-11-24/scores")
+	require.Equal(t, "'Allo 'Allo'", v.Get("name1"), "apostrophes survive the page")
+	w := f.raw(t, http.MethodPost, "/admin/nights/2026-11-24/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+
+	rows, err := f.db.ListNightResultsFull(ctx, "2026-11-24")
+	require.NoError(t, err)
+	require.Equal(t, " KWV ", rows[0].RawName)
+	require.Equal(t, "'Allo 'Allo'", rows[1].RawName)
+
+	v = formFields(t, f.get(t, "/admin/nights/2026-11-24").Body.String(), "/admin/nights/2026-11-24/scores")
+	v.Set("name0", long)
+	w = f.raw(t, http.MethodPost, "/admin/nights/2026-11-24/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+	require.Equal(t, http.StatusSeeOther, w.Code, "the API's limit: "+w.Body.String())
+
+	v = formFields(t, f.get(t, "/admin/nights/2026-11-24").Body.String(), "/admin/nights/2026-11-24/scores")
+	v.Set("name0", long+"x")
+	w = f.raw(t, http.MethodPost, "/admin/nights/2026-11-24/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "Row 1: The name is longer than 200")
 }
 
 func teamPath(id int64, action string) string {
@@ -746,6 +899,29 @@ func TestAliasAddRemove(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(a, "unalias"), "unalias", url.Values{"spelling": {"quizzly bares"}}).Code)
 	require.Empty(t, aliases(t, f))
 	require.Equal(t, 2, f.changed)
+
+	w := f.post(t, teamPath(a, "unalias"), "unalias", url.Values{"spelling": {"quizzly bares"}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code, "nothing to remove")
+	require.Contains(t, w.Body.String(), "no such spelling")
+}
+
+// elem-go takes a value wrapped in apostrophes for one already quoted; the
+// page must still post it back as stored.
+func TestQuotedValues(t *testing.T) {
+	f := newAdmin(t)
+	a := dbtest.Team(t, f.db, "'t Is Wat'")
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(a, "alias"), "alias", url.Values{"spelling": {"'allo allo'"}}).Code)
+	require.Equal(t, map[string]int64{"'allo allo'": a}, aliases(t, f))
+
+	page := f.get(t, "/admin/teams").Body.String()
+	require.Equal(t, "'t Is Wat'", formFields(t, page, teamPath(a, "rename")).Get("name"))
+
+	v := formFields(t, page, teamPath(a, "unalias"))
+	require.Equal(t, "'allo allo'", v.Get("spelling"))
+	w := f.raw(t, http.MethodPost, teamPath(a, "unalias"), "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+	require.Empty(t, aliases(t, f))
 }
 
 func TestMergeMovesEverything(t *testing.T) {
@@ -773,9 +949,7 @@ func TestMergeMovesEverything(t *testing.T) {
 	require.Len(t, rows, 2)
 	require.Contains(t, []int64{rows[0].TeamID, rows[1].TeamID}, into)
 
-	n := f.night(t, "2026-11-24")
-	require.Equal(t, into, n.TiebreakTeamID.Int64)
-	require.NotEqual(t, "2026-11-24", n.Version, "a pending dry run goes stale")
+	require.Equal(t, into, f.night(t, "2026-11-24").TiebreakTeamID.Int64)
 
 	require.Equal(t, map[string]int64{"beers": into, "bears": into}, aliases(t, f))
 
@@ -798,11 +972,13 @@ func TestMergeRefusesSharedNight(t *testing.T) {
 	require.Equal(t, int64(2), count(t, f, "2026-11-24"))
 }
 
-// A dry run approved before a team edit may match its names differently
-// after it, so every team edit stales every night, played by the team or not.
-func TestTeamEditsStaleDryRuns(t *testing.T) {
+// A dry run approved before an admin edit may say something else after
+// it, so every edit stales every dry run, new nights' included.
+func TestEditsStaleDryRuns(t *testing.T) {
 	f := newAdmin(t)
-	dbtest.Night(t, f.db, "2026-12-01", false, dbtest.Score{Team: "Elsewhere", Points: 50})
+	dbtest.Night(t, f.db, "2026-11-24", true, dbtest.Score{Team: "X", Points: 50}, dbtest.Score{Team: "Y", Points: 50})
+	dbtest.Night(t, f.db, "2026-11-17", false, dbtest.Score{Team: "Z", Points: 50})
+	x := dbtest.Team(t, f.db, "X")
 
 	a, b := dbtest.Team(t, f.db, "A"), dbtest.Team(t, f.db, "B")
 	edits := []struct {
@@ -813,10 +989,15 @@ func TestTeamEditsStaleDryRuns(t *testing.T) {
 		{teamPath(a, "alias"), "alias", url.Values{"spelling": {"ay"}}},
 		{teamPath(a, "unalias"), "unalias", url.Values{"spelling": {"ay"}}},
 		{teamPath(a, "merge"), "merge", url.Values{"from": {strconv.FormatInt(b, 10)}, "confirm": {"1"}}},
+		{"/admin/nights/2026-11-24/tiebreak", "tiebreak", url.Values{"team": {strconv.FormatInt(x, 10)}}},
+		{"/admin/nights/2026-11-24/publish", "publish", url.Values{"released": {"0"}}},
+		{"/admin/nights/2026-11-24/schedule", "schedule", nil},
+		{"/admin/nights/2026-11-17/delete-results", "delete-results", url.Values{"confirm": {"1"}}},
+		{"/admin/nights/2026-11-17/delete", "delete", url.Values{"confirm-night": {"1"}}},
 	}
 	for _, e := range edits {
-		before := f.night(t, "2026-12-01").Version
+		before := f.version(t)
 		require.Equal(t, http.StatusSeeOther, f.post(t, e.path, e.form, e.v).Code, e.form)
-		require.NotEqual(t, before, f.night(t, "2026-12-01").Version, e.form)
+		require.NotEqual(t, before, f.version(t), e.form)
 	}
 }

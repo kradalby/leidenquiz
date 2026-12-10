@@ -10,6 +10,17 @@ import (
 	"database/sql"
 )
 
+const bumpVersion = `-- name: BumpVersion :one
+UPDATE settings SET version = lower(hex(randomblob(16))) WHERE id = 1 RETURNING version
+`
+
+func (q *Queries) BumpVersion(ctx context.Context) (string, error) {
+	row := q.db.QueryRowContext(ctx, bumpVersion)
+	var version string
+	err := row.Scan(&version)
+	return version, err
+}
+
 const countResults = `-- name: CountResults :one
 SELECT count(*) FROM results WHERE date = ?
 `
@@ -37,7 +48,7 @@ func (q *Queries) CreateTeam(ctx context.Context, arg CreateTeamParams) (int64, 
 	return id, err
 }
 
-const deleteAlias = `-- name: DeleteAlias :exec
+const deleteAlias = `-- name: DeleteAlias :execrows
 DELETE FROM team_aliases WHERE spelling = ? AND team_id = ?
 `
 
@@ -46,9 +57,12 @@ type DeleteAliasParams struct {
 	TeamID   int64  `db:"team_id"`
 }
 
-func (q *Queries) DeleteAlias(ctx context.Context, arg DeleteAliasParams) error {
-	_, err := q.db.ExecContext(ctx, deleteAlias, arg.Spelling, arg.TeamID)
-	return err
+func (q *Queries) DeleteAlias(ctx context.Context, arg DeleteAliasParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteAlias, arg.Spelling, arg.TeamID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteNight = `-- name: DeleteNight :exec
@@ -88,17 +102,11 @@ func (q *Queries) DeleteTracks(ctx context.Context, date string) error {
 }
 
 const ensureNight = `-- name: EnsureNight :exec
-INSERT OR IGNORE INTO nights (date, version) VALUES (?, ?)
+INSERT OR IGNORE INTO nights (date) VALUES (?)
 `
 
-type EnsureNightParams struct {
-	Date    string `db:"date"`
-	Version string `db:"version"`
-}
-
-// A new night gets its random version; an existing one is left alone.
-func (q *Queries) EnsureNight(ctx context.Context, arg EnsureNightParams) error {
-	_, err := q.db.ExecContext(ctx, ensureNight, arg.Date, arg.Version)
+func (q *Queries) EnsureNight(ctx context.Context, date string) error {
+	_, err := q.db.ExecContext(ctx, ensureNight, date)
 	return err
 }
 
@@ -133,6 +141,17 @@ func (q *Queries) GetTeamByKey(ctx context.Context, nameKey string) (Team, error
 	var i Team
 	err := row.Scan(&i.ID, &i.Name, &i.NameKey)
 	return i, err
+}
+
+const getVersion = `-- name: GetVersion :one
+SELECT version FROM settings WHERE id = 1
+`
+
+func (q *Queries) GetVersion(ctx context.Context) (string, error) {
+	row := q.db.QueryRowContext(ctx, getVersion)
+	var version string
+	err := row.Scan(&version)
+	return version, err
 }
 
 const insertAlias = `-- name: InsertAlias :exec
@@ -452,17 +471,6 @@ func (q *Queries) RenameTeam(ctx context.Context, arg RenameTeamParams) error {
 	return err
 }
 
-const renewVersions = `-- name: RenewVersions :exec
-UPDATE nights SET version = lower(hex(randomblob(16)))
-`
-
-// A team edit can change how any pending upload's names match, so every
-// night's dry run goes stale; team edits are rare.
-func (q *Queries) RenewVersions(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, renewVersions)
-	return err
-}
-
 const setNightInfo = `-- name: SetNightInfo :exec
 UPDATE nights SET quizmaster = ?, music_theme = ?, playlist_url = ? WHERE date = ?
 `
@@ -581,20 +589,6 @@ type SetTiebreakParams struct {
 
 func (q *Queries) SetTiebreak(ctx context.Context, arg SetTiebreakParams) error {
 	_, err := q.db.ExecContext(ctx, setTiebreak, arg.TiebreakTeamID, arg.Date)
-	return err
-}
-
-const setVersion = `-- name: SetVersion :exec
-UPDATE nights SET version = ? WHERE date = ?
-`
-
-type SetVersionParams struct {
-	Version string `db:"version"`
-	Date    string `db:"date"`
-}
-
-func (q *Queries) SetVersion(ctx context.Context, arg SetVersionParams) error {
-	_, err := q.db.ExecContext(ctx, setVersion, arg.Version, arg.Date)
 	return err
 }
 

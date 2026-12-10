@@ -2,6 +2,8 @@ package quiz
 
 import (
 	"encoding/json"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -9,10 +11,10 @@ import (
 
 var darkHorse = KnownTeam{ID: 1, Name: "Dark Horse", Keys: []string{"dark horse"}}
 
-func scores(points ...float64) map[string]float64 {
-	m := make(map[string]float64, len(points))
+func scores(points ...float64) Scores {
+	m := make(Scores, len(points))
 	for i, p := range points {
-		m[string(rune('1'+i))] = p
+		m[strconv.Itoa(i+1)] = p
 	}
 	return m
 }
@@ -33,7 +35,7 @@ func TestKey(t *testing.T) {
 func TestCaps(t *testing.T) {
 	require.Equal(t, []int64{100, 100, 100, 100, 100, 100, 100, 100}, Caps(nil, 8))
 	require.Equal(t, []int64{150, 150}, Caps(&Config{MaxPoints: 15}, 2))
-	got := Caps(&Config{QuestionsPerRound: 10, RoundMaxPoints: map[string]int{"8": 11}}, 8)
+	got := Caps(&Config{QuestionsPerRound: 10, RoundMaxPoints: map[string]float64{"8": 11}}, 8)
 	require.Equal(t, int64(100), got[0])
 	require.Equal(t, int64(110), got[7])
 }
@@ -83,7 +85,7 @@ func TestPlanRememberTaken(t *testing.T) {
 func TestPlanNew(t *testing.T) {
 	lines, problems := plan(t, nil, UploadTeam{Name: "Brand New", Scores: scores(5), Match: &Match{New: true}})
 	require.Empty(t, problems)
-	require.Equal(t, Line{Name: "Brand New", Team: "Brand New", How: "new", Tenths: 50, Total: 5, Rounds: lines[0].Rounds}, lines[0])
+	require.Equal(t, Line{Name: "Brand New", Team: "Brand New", How: "new", Tenths: 50, Total: 5, Rounds: lines[0].Rounds, Points: []*float64{ptr(5.0)}, Perfect: []int{}}, lines[0])
 
 	_, problems = plan(t, nil,
 		UploadTeam{Name: "Brand New", Scores: scores(5), Match: &Match{New: true}},
@@ -170,8 +172,8 @@ func TestPlanBounds(t *testing.T) {
 		{"max rounds", &Config{Rounds: MaxRounds}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, nil},
 		{"huge cap", &Config{MaxPoints: MaxPoints + 1}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
 		{"huge questions", &Config{QuestionsPerRound: MaxPoints + 1}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
-		{"huge round cap", &Config{RoundMaxPoints: map[string]int{"1": MaxPoints + 1}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
-		{"negative cap is unset", &Config{MaxPoints: -5, RoundMaxPoints: map[string]int{"1": -1}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, []int64{100}},
+		{"huge round cap", &Config{RoundMaxPoints: map[string]float64{"1": MaxPoints + 1}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
+		{"negative cap is unset", &Config{MaxPoints: -5, RoundMaxPoints: map[string]float64{"1": -1}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, []int64{100}},
 		{"far round", nil, UploadTeam{Name: "Dark Horse", Scores: map[string]float64{"5000000": 1}}, []Problem{{Row: 1, Code: "bad_score", Round: 5000000}}, []int64{}},
 		{"huge score", nil, UploadTeam{Name: "Dark Horse", Scores: map[string]float64{"1": 1e300}}, []Problem{{Row: 1, Code: "bad_score", Round: 1}}, nil},
 		{"score over max", nil, UploadTeam{Name: "Dark Horse", Scores: map[string]float64{"1": MaxPoints + 0.1}}, []Problem{{Row: 1, Code: "bad_score", Round: 1}}, nil},
@@ -180,6 +182,13 @@ func TestPlanBounds(t *testing.T) {
 		{"total over every round", nil, UploadTeam{Name: "Dark Horse", Total: f(MaxPoints*MaxRounds + 1)}, []Problem{{Row: 1, Code: "bad_score"}}, nil},
 		{"total at every round", nil, UploadTeam{Name: "Dark Horse", Total: f(MaxPoints * MaxRounds)}, nil, nil},
 		{"total over its rounds", &Config{Rounds: 2}, UploadTeam{Name: "Dark Horse", Total: f(2*MaxPoints + 1)}, []Problem{{Row: 1, Code: "bad_score"}}, nil},
+		{"decimal cap", &Config{MaxPoints: 10.5}, UploadTeam{Name: "Dark Horse", Scores: scores(10.5)}, nil, []int64{105}},
+		{"decimal round cap", &Config{RoundMaxPoints: map[string]float64{"1": 7.5}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, []int64{75}},
+		{"cap finer than a tenth", &Config{MaxPoints: 10.55}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
+		{"padded cap key", &Config{RoundMaxPoints: map[string]float64{"03": 12}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
+		{"far cap key", &Config{RoundMaxPoints: map[string]float64{"31": 12}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
+		{"almost one decimal", nil, UploadTeam{Name: "Dark Horse", Scores: scores(7.60000001)}, []Problem{{Row: 1, Code: "bad_score", Round: 1}}, nil},
+		{"tenths in binary", nil, UploadTeam{Name: "Dark Horse", Scores: scores(7.6, 0.1+0.2)}, nil, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -261,6 +270,8 @@ func TestPlanPlayers(t *testing.T) {
 		{"four", false, true},
 		{"0", false, true},
 		{"4.5", false, true},
+		{"100", true, false},
+		{"101", false, true},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.players), func(t *testing.T) {
@@ -292,4 +303,76 @@ func TestUploadPlayersJSON(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(in), &team), in)
 		require.Equal(t, want, team.Players, in)
 	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// Combining marks in either order are one name, although folding turns the
+// iota subscript into a letter.
+func TestKeyCombiningOrder(t *testing.T) {
+	require.Equal(t, Key("ᾴ"), Key("ᾴ"))
+}
+
+// A blank spreadsheet cell sent as null is unrecorded, not a zero.
+func TestPlanNullScores(t *testing.T) {
+	var u Upload
+	require.NoError(t, json.Unmarshal([]byte(`{"teams":[
+		{"name":"Dark Horse","scores":{"1":9,"2":null,"3":4}},
+		{"name":"B","scores":{"1":null}}]}`), &u))
+
+	lines, _, problems := Plan(u, []KnownTeam{darkHorse, {ID: 2, Name: "B", Keys: []string{"b"}}}, nil)
+	require.Equal(t, []Problem{{Row: 2, Code: "no_scores"}}, problems)
+	require.Len(t, lines[0].Rounds, 3)
+	require.Nil(t, lines[0].Rounds[1])
+	require.Equal(t, []*float64{ptr(9.0), nil, ptr(4.0)}, lines[0].Points)
+}
+
+func TestPlanBadName(t *testing.T) {
+	for _, name := range []string{strings.Repeat("x", MaxName+1), "bell\a", "a\u202eb", "\xff"} {
+		_, problems := plan(t, nil, UploadTeam{Name: name, Scores: scores(5), Match: &Match{New: true}})
+		require.Equal(t, []Problem{{Row: 1, Code: "bad_name", Name: name}}, problems, name)
+	}
+
+	_, problems := plan(t, nil, UploadTeam{Name: strings.Repeat("é", MaxName), Scores: scores(5), Match: &Match{New: true}})
+	require.Empty(t, problems)
+}
+
+func TestPlanTooManyTeams(t *testing.T) {
+	teams := make([]UploadTeam, MaxTeams+1)
+	_, problems := plan(t, nil, teams...)
+	require.Equal(t, []Problem{{Code: "too_many_teams"}}, problems)
+}
+
+// Two rows may carry one label when each picks its own team; only a key
+// that is claimed, as a new name or an alias, must be unique.
+func TestPlanSharedLabel(t *testing.T) {
+	known := []KnownTeam{darkHorse, {ID: 2, Name: "B", Keys: []string{"b"}}}
+	_, problems := plan(t, known,
+		UploadTeam{Name: "The Team", Scores: scores(5), Match: &Match{TeamID: 1}},
+		UploadTeam{Name: "the team", Scores: scores(5), Match: &Match{TeamID: 2}})
+	require.Empty(t, problems)
+
+	_, problems = plan(t, known,
+		UploadTeam{Name: "The Team", Scores: scores(5), Match: &Match{TeamID: 1, Remember: true}},
+		UploadTeam{Name: "the team", Scores: scores(5), Match: &Match{TeamID: 2, Remember: true}})
+	require.Equal(t, []Problem{{Row: 2, Code: "duplicate_team", Name: "the team"}}, problems)
+}
+
+// Without a config the stored caps say how many rounds the night had: they
+// bound a total and set every row's width.
+func TestPlanStoredRounds(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	known := []KnownTeam{darkHorse, {ID: 2, Name: "B", Keys: []string{"b"}}}
+	eight := []int64{100, 100, 100, 100, 100, 100, 100, 100}
+
+	lines, caps, problems := Plan(Upload{Teams: []UploadTeam{
+		{Name: "Dark Horse", Scores: scores(5)},
+		{Name: "B", Total: f(1500)},
+	}}, known, eight)
+	require.Empty(t, problems)
+	require.Equal(t, eight, caps)
+	require.Len(t, lines[0].Rounds, 8, "unrecorded trailing rounds stay")
+
+	_, _, problems = Plan(Upload{Teams: []UploadTeam{{Name: "B", Total: f(2*MaxPoints + 1)}}}, known, []int64{100, 100})
+	require.Equal(t, []Problem{{Row: 1, Code: "bad_score"}}, problems)
 }

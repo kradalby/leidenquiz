@@ -1,11 +1,12 @@
-// Package admin is the tailnet-only admin: settings and nights. GET never
-// writes; every write is a POST, is logged with who made it, and ends with
-// Changed, so the public cache drops what it showed.
+// Package admin is the tailnet-only admin: settings, nights, their scores
+// and teams as HTML forms, and the JSON score upload API under /admin/api.
+// GET never writes; every write is a POST form or the API's PUT, is logged
+// with who made it, and ends with Changed, so the public cache drops what
+// it showed.
 package admin
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -95,8 +96,15 @@ func (a *Admin) Handler() http.Handler {
 	return m
 }
 
-// maxForm bounds a form body; the largest, a night's music, is a few KB.
-const maxForm = 64 << 10
+const (
+	// maxForm bounds a form body; the largest but scores, a night's music,
+	// is a few KB.
+	maxForm = 64 << 10
+	// maxScoresForm fits the largest scores sheet, maxRows of
+	// maxRounds with names of quiz.MaxName multibyte characters, all
+	// percent-encoded: about 600 KB.
+	maxScoresForm = 1 << 20
+)
 
 // posted parses the form before anything opens a transaction, and refuses a
 // body that is not the named form: an empty or unreadable POST must never
@@ -110,7 +118,12 @@ func (a *Admin) posted(form string, next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxForm)
+		limit := int64(maxForm)
+		if form == "scores" {
+			limit = maxScoresForm
+		}
+
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "The form could not be read.", http.StatusBadRequest)
 
@@ -348,6 +361,7 @@ func settingsView(st dbsqlc.Setting) ui.AdminSettings {
 		Weekday: int(st.Weekday), Start: st.StartTime, Fee: fmt.Sprintf("%d.%02d", st.FeeCents/100, st.FeeCents%100),
 		Arrive: st.ArriveNote, VenueName: st.VenueName, Address: st.VenueAddress, MapURL: st.MapUrl,
 		BookingURL: st.BookingUrl, DefaultRoom: st.DefaultRoom, Prompt: st.UploadPrompt,
+		DefaultPrompt: db.DefaultPrompt,
 	}
 }
 
@@ -371,7 +385,7 @@ func (a *Admin) saveSettings(w http.ResponseWriter, r *http.Request) {
 		v := ui.AdminSettings{
 			Start: f.Get("start"), Fee: f.Get("fee"), Arrive: f.Get("arrive"), VenueName: f.Get("venue"),
 			Address: f.Get("address"), MapURL: f.Get("map"), BookingURL: f.Get("booking"), DefaultRoom: f.Get("room"),
-			Prompt: f.Get("upload_prompt"),
+			Prompt: f.Get("upload_prompt"), DefaultPrompt: db.DefaultPrompt,
 		}
 		v.Weekday, _ = strconv.Atoi(f.Get("weekday"))
 		a.render(w, http.StatusUnprocessableEntity, ui.AdminSettingsPage(a.site, v, "", string(bad)))
@@ -471,6 +485,7 @@ func (a *Admin) nightView(r *http.Request, date string) (ui.AdminNight, error) {
 		today := quiz.Today(a.now())
 		v = ui.AdminNight{Date: date, Today: date == today, Future: date > today, Defaults: st.StartTime + ", " + st.DefaultRoom}
 		v.Prompt = strings.NewReplacer("{admin}", adminOrigin(r), "{base}", a.site.BaseURL, "{date}", date).Replace(st.UploadPrompt)
+		v.Scores.Version = st.Version
 
 		teams, err := q.ListTeams(ctx)
 		if err != nil {
@@ -479,6 +494,15 @@ func (a *Admin) nightView(r *http.Request, date string) (ui.AdminNight, error) {
 
 		for _, t := range teams {
 			v.Scores.Teams = append(v.Scores.Teams, ui.TeamChoice{ID: t.ID, Name: t.Name})
+		}
+
+		aliases, err := q.ListAliases(ctx)
+		if err != nil {
+			return err
+		}
+
+		for _, al := range aliases {
+			v.Scores.Spellings = append(v.Scores.Spellings, al.Spelling)
 		}
 
 		n, err := q.GetNight(ctx, date)
@@ -534,16 +558,25 @@ func (a *Admin) nightView(r *http.Request, date string) (ui.AdminNight, error) {
 		return nil
 	})
 
+	// Saved rounds may not be hidden; the default for a new night is only
+	// what is shown first.
+	v.Scores.MinRounds = len(v.Scores.Caps)
 	if len(v.Scores.Caps) == 0 && len(v.Scores.Rows) == 0 {
 		v.Scores.Caps = make([]string, defaultRounds)
 	}
 
-	v.Scores.Blank = blankRows
-	if len(v.Scores.Rows) == 0 {
-		v.Scores.Blank = defaultRows
-	}
+	v.Scores.Blank = blanks(len(v.Scores.Rows))
 
 	return v, err
+}
+
+// blanks is how many empty rows follow n filled ones, within maxRows.
+func blanks(n int) int {
+	if n == 0 {
+		return defaultRows
+	}
+
+	return min(blankRows, maxRows-n)
 }
 
 func (a *Admin) night(w http.ResponseWriter, r *http.Request) {
@@ -557,18 +590,6 @@ func (a *Admin) night(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 
 		return
-	}
-
-	// More rounds and rows only: fewer would hide scores that saving then
-	// drops.
-	if k, err := strconv.Atoi(r.URL.Query().Get("rounds")); err == nil && k <= maxRounds {
-		for len(v.Scores.Caps) < k {
-			v.Scores.Caps = append(v.Scores.Caps, "")
-		}
-	}
-
-	if k, err := strconv.Atoi(r.URL.Query().Get("rows")); err == nil && k <= maxRows {
-		v.Scores.Blank = max(v.Scores.Blank, k-len(v.Scores.Rows))
 	}
 
 	a.render(w, http.StatusOK, ui.AdminNightPage(a.site, v, flash(r), ""))
@@ -615,6 +636,49 @@ func typed(v *ui.AdminNight, r *http.Request) {
 				v.Scores.Rows = append(v.Scores.Rows, row)
 			}
 		}
+
+		resize(&v.Scores, f)
+	}
+}
+
+// resize sizes the typed sheet as its Rounds and Rows fields ask, never
+// below what is saved or typed: hiding a round would drop it on save.
+func resize(s *ui.AdminScores, f url.Values) {
+	filled := len(s.Rows)
+	s.Blank = blanks(filled)
+
+	if k, err := strconv.Atoi(f.Get("show-rows")); err == nil {
+		s.Blank = min(max(k-filled, 0), maxRows-filled)
+	}
+
+	k, err := strconv.Atoi(f.Get("show-rounds"))
+	if err != nil {
+		return
+	}
+
+	least := s.MinRounds
+	for i, c := range s.Caps {
+		if strings.TrimSpace(c) != "" {
+			least = max(least, i+1)
+		}
+	}
+
+	for _, row := range s.Rows {
+		for i, v := range row.Rounds {
+			if strings.TrimSpace(v) != "" {
+				least = max(least, i+1)
+			}
+		}
+	}
+
+	k = min(max(k, least), maxRounds)
+	for len(s.Caps) < k {
+		s.Caps = append(s.Caps, "")
+	}
+
+	s.Caps = s.Caps[:k]
+	for i := range s.Rows {
+		s.Rows[i].Rounds = s.Rows[i].Rounds[:min(k, len(s.Rows[i].Rounds))]
 	}
 }
 
@@ -641,7 +705,7 @@ func (a *Admin) writeNight(w http.ResponseWriter, r *http.Request, create bool, 
 
 	err := a.db.InTx(ctx, func(q *dbsqlc.Queries) error {
 		if create {
-			if err := q.EnsureNight(ctx, dbsqlc.EnsureNightParams{Date: date, Version: rand.Text()}); err != nil {
+			if err := q.EnsureNight(ctx, date); err != nil {
 				return err
 			}
 		} else if _, err := q.GetNight(ctx, date); errors.Is(err, sql.ErrNoRows) {
@@ -650,7 +714,15 @@ func (a *Admin) writeNight(w http.ResponseWriter, r *http.Request, create bool, 
 			return err
 		}
 
-		return fn(ctx, q, date)
+		if err := fn(ctx, q, date); err != nil {
+			return err
+		}
+
+		// Any night write may change what a pending dry run showed, such as
+		// its tie-break or whether it is published.
+		_, err := q.BumpVersion(ctx)
+
+		return err
 	})
 
 	var bad inputError
@@ -986,7 +1058,19 @@ func (a *Admin) deleteNight(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := a.db.DeleteNight(r.Context(), date); err != nil {
+	ctx := r.Context()
+
+	err := a.db.InTx(ctx, func(q *dbsqlc.Queries) error {
+		if err := q.DeleteNight(ctx, date); err != nil {
+			return err
+		}
+
+		// A dry run of the deleted night must not bring it back.
+		_, err := q.BumpVersion(ctx)
+
+		return err
+	})
+	if err != nil {
 		a.fail(w, r, err)
 
 		return
@@ -1000,11 +1084,11 @@ func (a *Admin) deleteNight(w http.ResponseWriter, r *http.Request) {
 // --- scores ---
 
 const (
-	// defaultRounds is shown for a night with no scores yet; the Rounds
-	// field shows more.
+	// defaultRounds is shown first for a night with no scores yet; Show
+	// changes it.
 	defaultRounds = 8
 	maxRounds     = quiz.MaxRounds
-	maxRows       = 200
+	maxRows       = quiz.MaxTeams
 	// blankRows follow a night's stored rows; a night with none gets
 	// defaultRows, enough for a whole quiz typed by hand.
 	blankRows   = 3
@@ -1013,8 +1097,6 @@ const (
 
 // storedScores fills the editor with the night's caps and results.
 func storedScores(ctx context.Context, q *dbsqlc.Queries, n dbsqlc.Night, s *ui.AdminScores) error {
-	s.Version = n.Version
-
 	caps, err := tenths(n.RoundCaps)
 	if err != nil {
 		return err
@@ -1066,10 +1148,17 @@ func storedScores(ctx context.Context, q *dbsqlc.Queries, n dbsqlc.Night, s *ui.
 func decimal(tenths int64) string { return strconv.FormatFloat(float64(tenths)/10, 'f', -1, 64) }
 
 // saveScores saves the editor through applyUpload, so it meets every check
-// an upload does.
+// an upload does. Its Show button only redraws the sheet at the size asked
+// for, keeping what was typed, and saves nothing.
 func (a *Admin) saveScores(w http.ResponseWriter, r *http.Request) {
 	date, ok := a.date(w, r)
 	if !ok {
+		return
+	}
+
+	if r.PostForm.Get("show") != "" {
+		a.scoresAgain(w, r, date, http.StatusOK, "Not saved yet.", nil, false)
+
 		return
 	}
 
@@ -1091,13 +1180,14 @@ func (a *Admin) saveScores(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case errors.As(err, &bad):
-		a.refuseScores(w, r, date, string(bad), nil)
+		a.scoresAgain(w, r, date, http.StatusUnprocessableEntity, string(bad), nil, false)
 	case errors.Is(err, errStale):
-		a.refuseScores(w, r, date, "The night changed; reload the page.", nil)
+		a.scoresAgain(w, r, date, http.StatusUnprocessableEntity,
+			"Scores or teams changed elsewhere since this page was opened. Check the sheet and save again.", nil, true)
 	case errors.Is(err, errNotPlayed):
-		a.refuseScores(w, r, date, "A night gets scores on its date or later, and a cancelled night none.", nil)
+		a.scoresAgain(w, r, date, http.StatusUnprocessableEntity, "A night gets scores on its date or later, and a cancelled night none.", nil, false)
 	case errors.Is(err, errDiscard):
-		a.refuseScores(w, r, date, "Nothing was saved.", rep.Errors)
+		a.scoresAgain(w, r, date, http.StatusUnprocessableEntity, "Nothing was saved.", rep.Errors, false)
 	case err != nil:
 		a.fail(w, r, err)
 	default:
@@ -1107,9 +1197,11 @@ func (a *Admin) saveScores(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// refuseScores shows the page again with what was typed, each problem
-// beside its row and the rest in msg.
-func (a *Admin) refuseScores(w http.ResponseWriter, r *http.Request, date, msg string, problems []quiz.Problem) {
+// scoresAgain shows the page again with the sheet as typed, each problem
+// beside its row and the rest in msg: a flash on 200, else the problem.
+// fresh takes the current version, so the next save is checked against
+// what is stored now instead of being stale for good.
+func (a *Admin) scoresAgain(w http.ResponseWriter, r *http.Request, date string, status int, msg string, problems []quiz.Problem, fresh bool) {
 	v, err := a.nightView(r, date)
 	if err != nil {
 		a.fail(w, r, err)
@@ -1117,7 +1209,13 @@ func (a *Admin) refuseScores(w http.ResponseWriter, r *http.Request, date, msg s
 		return
 	}
 
+	current := v.Scores.Version
+
 	typed(&v, r)
+
+	if fresh {
+		v.Scores.Version = current
+	}
 
 	// Problems count rows from 1 and skip the nameless ones, as parseScores does.
 	byRow := map[int]int{}
@@ -1137,15 +1235,27 @@ func (a *Admin) refuseScores(w http.ResponseWriter, r *http.Request, date, msg s
 		}
 	}
 
-	a.render(w, http.StatusUnprocessableEntity, ui.AdminNightPage(a.site, v, "", strings.Join(notes, " ")))
+	if status == http.StatusOK {
+		a.render(w, status, ui.AdminNightPage(a.site, v, strings.Join(notes, " "), ""))
+
+		return
+	}
+
+	a.render(w, status, ui.AdminNightPage(a.site, v, "", strings.Join(notes, " ")))
 }
 
 func problemText(p quiz.Problem) string {
 	switch p.Code {
 	case "no_teams":
 		return "Enter at least one team."
+	case "too_many_teams":
+		return fmt.Sprintf("A night has at most %d teams.", quiz.MaxTeams)
+	case "bad_config":
+		return fmt.Sprintf("A round maximum is more than 0 and at most %d, with at most one decimal.", quiz.MaxPoints)
 	case "empty_name":
 		return "The name is empty."
+	case "bad_name":
+		return fmt.Sprintf("The name is longer than %d characters or has characters that cannot be shown.", quiz.MaxName)
 	case "unknown_team":
 		return "The picked team does not exist."
 	case "unmatched_name":
@@ -1153,7 +1263,7 @@ func problemText(p quiz.Problem) string {
 	case "duplicate_team":
 		return "This team is on the sheet twice, or another team has this name."
 	case "bad_players":
-		return "Players must be a whole number."
+		return fmt.Sprintf("Players must be a whole number from 1 to %d.", quiz.MaxPlayers)
 	case "total_with_scores":
 		return "Give round scores or a total, not both."
 	case "no_scores":
@@ -1175,7 +1285,9 @@ func problemText(p quiz.Problem) string {
 var score = regexp.MustCompile(`^[0-9]{1,5}([.,][0-9]+)?$`)
 
 // parseScores reads the editor into an upload. A row without a name is
-// skipped: that is how a team is removed.
+// skipped: that is how a team is removed. Names go as typed, so an
+// unchanged one is saved unchanged. Rounds after the last one with a cap or
+// a score are left out, so a blank column never becomes a round.
 func parseScores(r *http.Request) (quiz.Upload, error) {
 	f := r.PostForm
 	u := quiz.Upload{Version: f.Get("version")}
@@ -1185,13 +1297,26 @@ func parseScores(r *http.Request) (quiz.Upload, error) {
 		return u, err
 	}
 
-	rounds, err := formCount(f, "rounds", maxRounds)
+	shown, err := formCount(f, "rounds", maxRounds)
 	if err != nil {
 		return u, err
 	}
 
+	rounds := 0
+
+	for k := 1; k <= shown; k++ {
+		used := strings.TrimSpace(f.Get("cap-"+strconv.Itoa(k))) != ""
+		for i := 0; i < rows && !used; i++ {
+			used = strings.TrimSpace(f.Get("r"+strconv.Itoa(i)+"-"+strconv.Itoa(k))) != ""
+		}
+
+		if used {
+			rounds = k
+		}
+	}
+
 	if rounds > 0 {
-		c := quiz.Config{Rounds: rounds, RoundMaxPoints: map[string]int{}}
+		c := quiz.Config{Rounds: rounds, RoundMaxPoints: map[string]float64{}}
 
 		for k := 1; k <= rounds; k++ {
 			s := strings.TrimSpace(f.Get("cap-" + strconv.Itoa(k)))
@@ -1199,9 +1324,13 @@ func parseScores(r *http.Request) (quiz.Upload, error) {
 				continue
 			}
 
-			p, err := strconv.Atoi(s)
-			if err != nil || p < 1 || p > quiz.MaxPoints {
-				return u, inputError(fmt.Sprintf("Round %d: the maximum must be a whole number of points.", k))
+			if !score.MatchString(s) {
+				return u, inputError(fmt.Sprintf("Round %d: the maximum must be a number of points.", k))
+			}
+
+			p, _ := strconv.ParseFloat(strings.Replace(s, ",", ".", 1), 64)
+			if p == 0 {
+				return u, inputError(fmt.Sprintf("Round %d: the maximum must be more than 0.", k))
 			}
 
 			c.RoundMaxPoints[strconv.Itoa(k)] = p
@@ -1226,16 +1355,15 @@ func parseScores(r *http.Request) (quiz.Upload, error) {
 	for i := range rows {
 		n := strconv.Itoa(i)
 
-		name, err := text(r, "name"+n, "Row "+strconv.Itoa(i+1)+" name", false)
-		if err != nil {
-			return u, err
-		}
+		// Plan checks the name, as it does an upload's.
+		raw := f.Get("name" + n)
+		name := strings.TrimSpace(raw)
 
 		if name == "" {
 			continue
 		}
 
-		t := quiz.UploadTeam{Name: name, Players: quiz.Players(strings.TrimSpace(f.Get("players" + n))), Scores: map[string]float64{}}
+		t := quiz.UploadTeam{Name: raw, Players: quiz.Players(strings.TrimSpace(f.Get("players" + n))), Scores: quiz.Scores{}}
 
 		for k := 1; k <= rounds; k++ {
 			p, err := number("r"+n+"-"+strconv.Itoa(k), fmt.Sprintf("%s, round %d", name, k))
@@ -1333,7 +1461,9 @@ func (a *Admin) writeTeam(w http.ResponseWriter, r *http.Request, fn func(ctx co
 		}
 
 		// A dry run approved before may now match its names differently.
-		return q.RenewVersions(ctx)
+		_, err = q.BumpVersion(ctx)
+
+		return err
 	})
 
 	var bad inputError
@@ -1391,7 +1521,7 @@ func (a *Admin) renameTeam(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// The new name may have been an alias; it needs none now.
-		if err := q.DeleteAlias(ctx, dbsqlc.DeleteAliasParams{Spelling: key, TeamID: team.ID}); err != nil {
+		if _, err := q.DeleteAlias(ctx, dbsqlc.DeleteAliasParams{Spelling: key, TeamID: team.ID}); err != nil {
 			return err
 		}
 
@@ -1431,7 +1561,12 @@ func (a *Admin) addAlias(w http.ResponseWriter, r *http.Request) {
 func (a *Admin) removeAlias(w http.ResponseWriter, r *http.Request) {
 	a.writeTeam(w, r, func(ctx context.Context, q *dbsqlc.Queries, team dbsqlc.Team) error {
 		// The stored spelling, as the page wrote it.
-		return q.DeleteAlias(ctx, dbsqlc.DeleteAliasParams{Spelling: r.PostForm.Get("spelling"), TeamID: team.ID})
+		n, err := q.DeleteAlias(ctx, dbsqlc.DeleteAliasParams{Spelling: r.PostForm.Get("spelling"), TeamID: team.ID})
+		if err == nil && n == 0 {
+			return inputError(team.Name + " has no such spelling.")
+		}
+
+		return err
 	})
 }
 

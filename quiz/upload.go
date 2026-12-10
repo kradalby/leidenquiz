@@ -8,23 +8,37 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )
 
 // Key is the form team names are matched on: whitespace runs collapsed to
-// one space and trimmed, then case-folded, then NFC.
+// one space and trimmed, then NFC, case-folded and NFC again. The first NFC
+// orders combining marks before folding turns some into letters.
 func Key(name string) string {
-	return norm.NFC.String(cases.Fold().String(strings.Join(strings.Fields(name), " ")))
+	return norm.NFC.String(cases.Fold().String(norm.NFC.String(strings.Join(strings.Fields(name), " "))))
+}
+
+// MaxName bounds a team name.
+const MaxName = 200
+
+// NameOK is a name that can be stored and shown as sent: valid UTF-8, at
+// most MaxName characters, no control or bidi control characters.
+func NameOK(name string) bool {
+	return utf8.ValidString(name) && utf8.RuneCountInString(name) <= MaxName &&
+		!strings.ContainsFunc(name, func(c rune) bool { return unicode.IsControl(c) || unicode.Is(unicode.Bidi_Control, c) })
 }
 
 // Config is qlimaster's quiz config.
 type Config struct {
-	Rounds            int            `json:"rounds"`
-	QuestionsPerRound int            `json:"questions_per_round"`
-	MaxPoints         int            `json:"max_points"`
-	RoundMaxPoints    map[string]int `json:"round_max_points"`
+	Rounds            int `json:"rounds"`
+	QuestionsPerRound int `json:"questions_per_round"`
+	// Caps take one decimal, as scores do.
+	MaxPoints      float64            `json:"max_points"`
+	RoundMaxPoints map[string]float64 `json:"round_max_points"`
 }
 
 // Match is the uploader's decision for a name that is not a known key.
@@ -36,11 +50,11 @@ type Match struct {
 
 // UploadTeam is one qlimaster team row, plus an optional match.
 type UploadTeam struct {
-	Name    string             `json:"name"`
-	Players Players            `json:"players"`
-	Scores  map[string]float64 `json:"scores"`
-	Total   *float64           `json:"total"`
-	Match   *Match             `json:"match"`
+	Name    string   `json:"name"`
+	Players Players  `json:"players"`
+	Scores  Scores   `json:"scores"`
+	Total   *float64 `json:"total"`
+	Match   *Match   `json:"match"`
 }
 
 // Players is a headcount as sent: qlimaster writes "4", or "" when unknown;
@@ -61,6 +75,28 @@ func (p *Players) UnmarshalJSON(b []byte) error {
 	*p = Players(n)
 
 	return err
+}
+
+// Scores is points by round number. A null is unrecorded, as a missing key
+// is: a blank spreadsheet cell must not become a zero.
+type Scores map[string]float64
+
+func (s *Scores) UnmarshalJSON(b []byte) error {
+	var m map[string]*float64
+	if err := json.Unmarshal(b, &m); err != nil || m == nil {
+		*s = nil
+
+		return err
+	}
+
+	*s = make(Scores, len(m))
+	for k, v := range m {
+		if v != nil {
+			(*s)[k] = *v
+		}
+	}
+
+	return nil
 }
 
 // Upload is one night of scores as sent.
@@ -88,12 +124,13 @@ type Line struct {
 	Tenths int64   `json:"-"`
 	Total  float64 `json:"total"`
 	// Rounds is tenths per round, nil = unrecorded; a nil slice is a
-	// totals-only row.
-	Rounds   []*int64 `json:"-"`
-	Players  *int64   `json:"players"`
-	Big      bool     `json:"big_team"`
-	Perfect  []int    `json:"perfect_rounds"` // 1-based
-	Remember bool     `json:"-"`
+	// totals-only row. Points is the same in points, for the uploader.
+	Rounds   []*int64   `json:"-"`
+	Points   []*float64 `json:"rounds"`
+	Players  *int64     `json:"players"`
+	Big      bool       `json:"big_team"`
+	Perfect  []int      `json:"perfect_rounds"` // 1-based
+	Remember bool       `json:"-"`
 }
 
 // Problem is why an upload is refused.
@@ -105,10 +142,13 @@ type Problem struct {
 }
 
 // Bounds on what an upload may hold, so a forged or broken file cannot
-// allocate without end or overflow the standings key.
+// allocate without end, make teams without end or overflow the standings
+// key.
 const (
-	MaxRounds = 30
-	MaxPoints = 1000 // per round, and per round cap
+	MaxRounds  = 30
+	MaxPoints  = 1000 // per round, and per round cap
+	MaxTeams   = 200
+	MaxPlayers = 100
 )
 
 // Caps is each round's maximum in tenths, the way qlimaster picks it:
@@ -117,11 +157,11 @@ const (
 func Caps(c *Config, rounds int) []int64 {
 	caps := make([]int64, rounds)
 	for i := range caps {
-		points := 10
+		points := 10.0
 		if c != nil {
-			points = cmp.Or(max(c.RoundMaxPoints[strconv.Itoa(i+1)], 0), max(c.MaxPoints, 0), max(c.QuestionsPerRound, 0), 10)
+			points = cmp.Or(max(c.RoundMaxPoints[strconv.Itoa(i+1)], 0), max(c.MaxPoints, 0), float64(max(c.QuestionsPerRound, 0)), 10)
 		}
-		caps[i] = int64(points) * 10
+		caps[i] = int64(math.Round(points * 10))
 	}
 	return caps
 }
@@ -131,11 +171,12 @@ func Caps(c *Config, rounds int) []int64 {
 // with u.Teams; any problem means nothing may be saved.
 func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Problem) {
 	var problems []Problem
-	if len(u.Teams) == 0 {
+	switch {
+	case len(u.Teams) == 0:
 		return nil, nil, []Problem{{Code: "no_teams"}}
-	}
-
-	if badConfig(u.Config) {
+	case len(u.Teams) > MaxTeams:
+		return nil, nil, []Problem{{Code: "too_many_teams"}}
+	case badConfig(u.Config):
 		return nil, nil, []Problem{{Code: "bad_config"}}
 	}
 
@@ -150,11 +191,11 @@ func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Probl
 		}
 	}
 
-	n := roundCount(u)
+	n := roundCount(u, stored)
 	caps := roundCaps(u.Config, stored, n)
 	lines := make([]Line, len(u.Teams))
 	seenID := map[int64]bool{}
-	seenKey := map[string]bool{}
+	claimed := map[string]bool{}
 	for i, t := range u.Teams {
 		row := i + 1
 		add := func(p Problem) { p.Row = row; problems = append(problems, p) }
@@ -165,6 +206,8 @@ func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Probl
 		switch {
 		case key == "":
 			add(Problem{Code: "empty_name", Name: t.Name})
+		case !NameOK(t.Name):
+			add(Problem{Code: "bad_name", Name: t.Name})
 		case t.Match != nil && t.Match.TeamID != 0:
 			k, ok := byID[t.Match.TeamID]
 			if !ok {
@@ -185,18 +228,19 @@ func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Probl
 				l.How = "name"
 			}
 		}
-		// A new team or a remembered spelling must not take a key another
-		// team or row holds: name keys are unique and an alias must answer
-		// to one team.
+		// A new team or a remembered spelling claims its key, which no other
+		// team or row may hold: name keys are unique and an alias answers to
+		// one team. Rows that only use a key may share it.
 		owner, taken := byKey[key]
 		if l.Remember && taken && owner.ID == l.TeamID {
 			l.Remember = false
 		}
-		if l.How != "" && (seenKey[key] || seenID[l.TeamID] || taken && (l.How == "new" || l.Remember)) {
+		claims := l.How == "new" || l.Remember
+		if l.TeamID != 0 && seenID[l.TeamID] || claims && (taken || claimed[key]) {
 			add(Problem{Code: "duplicate_team", Name: t.Name})
 		}
-		if l.How != "" {
-			seenKey[key] = true
+		if claims {
+			claimed[key] = true
 		}
 		if l.TeamID != 0 {
 			seenID[l.TeamID] = true
@@ -211,10 +255,11 @@ func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Probl
 	return lines, caps, problems
 }
 
-// roundCount is the config's rounds, or the last round any team scored if
-// later. A round past MaxRounds is refused per row, so it does not count.
-func roundCount(u Upload) int {
-	n := 0
+// roundCount is the config's rounds, else the stored caps', or the last
+// round any team scored if later. A round past MaxRounds is refused per
+// row, so it does not count.
+func roundCount(u Upload, stored []int64) int {
+	n := len(stored)
 	if u.Config != nil {
 		n = u.Config.Rounds
 	}
@@ -228,18 +273,26 @@ func roundCount(u Upload) int {
 	return n
 }
 
-// badConfig is a config with more rounds or bigger caps than allowed.
+// badConfig is a config with more rounds than allowed, or a cap that is not
+// a valid score or sits under a key that is not a round.
 func badConfig(c *Config) bool {
 	if c == nil {
 		return false
 	}
 
-	big := c.Rounds < 0 || c.Rounds > MaxRounds || c.MaxPoints > MaxPoints || c.QuestionsPerRound > MaxPoints
-	for _, p := range c.RoundMaxPoints {
-		big = big || p > MaxPoints
+	// Zero or less is unset.
+	badCap := func(p float64) bool {
+		_, ok := toTenths(p, MaxPoints)
+		return p > 0 && !ok
 	}
 
-	return big
+	bad := c.Rounds < 0 || c.Rounds > MaxRounds || c.QuestionsPerRound > MaxPoints || badCap(c.MaxPoints)
+	for k, p := range c.RoundMaxPoints {
+		r, ok := roundNumber(k)
+		bad = bad || !ok || r > MaxRounds || badCap(p)
+	}
+
+	return bad
 }
 
 // roundCaps is the upload's config, else the stored caps widened to n
@@ -259,13 +312,13 @@ func roundCaps(c *Config, stored []int64, n int) []int64 {
 
 // score checks a row's players and scores and fills them in, n rounds wide.
 func score(t UploadTeam, n int, caps []int64) (Line, []Problem) {
-	var l Line
+	l := Line{Perfect: []int{}}
 	var problems []Problem
 	add := func(p Problem) { problems = append(problems, p) }
 
 	if t.Players != "" {
 		p, err := strconv.ParseInt(string(t.Players), 10, 64)
-		if err != nil || p < 1 {
+		if err != nil || p < 1 || p > MaxPlayers {
 			add(Problem{Code: "bad_players"})
 		} else {
 			l.Players = &p
@@ -286,7 +339,7 @@ func score(t UploadTeam, n int, caps []int64) (Line, []Problem) {
 	case len(t.Scores) == 0:
 		add(Problem{Code: "no_scores"})
 	default:
-		l.Rounds = make([]*int64, n)
+		l.Rounds, l.Points = make([]*int64, n), make([]*float64, n)
 		for _, k := range slices.Sorted(maps.Keys(t.Scores)) {
 			r, ok := roundNumber(k)
 			if !ok {
@@ -301,7 +354,8 @@ func score(t UploadTeam, n int, caps []int64) (Line, []Problem) {
 				add(Problem{Code: "bad_score", Round: r})
 				continue
 			}
-			l.Rounds[r-1] = &tenths
+			points := float64(tenths) / 10
+			l.Rounds[r-1], l.Points[r-1] = &tenths, &points
 			l.Tenths += tenths
 		}
 		for r, v := range l.Rounds {
@@ -314,17 +368,18 @@ func score(t UploadTeam, n int, caps []int64) (Line, []Problem) {
 	return l, problems
 }
 
-// roundNumber parses a scores key: a positive integer written plainly.
+// roundNumber parses a round key: a positive integer written plainly.
 func roundNumber(k string) (int, bool) {
 	r, err := strconv.Atoi(k)
 	return r, err == nil && r >= 1 && strconv.Itoa(r) == k
 }
 
 // toTenths refuses negatives, more than most and anything finer than one
-// decimal.
+// decimal. The tolerance only absorbs binary rounding, as in 7.6*10; a
+// value like 7.60000001 is refused, not rounded.
 func toTenths(f, most float64) (int64, bool) {
 	t := math.Round(f * 10)
-	if !(f >= 0 && f <= most) || math.Abs(f*10-t) > 1e-6 {
+	if !(f >= 0 && f <= most) || math.Abs(f*10-t) > 1e-9 {
 		return 0, false
 	}
 	return int64(t), true

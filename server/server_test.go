@@ -199,7 +199,7 @@ func TestCancelledNightOnHome(t *testing.T) {
 	d := dbtest.Open(t)
 	// Every Tuesday in December off: the next quiz is in January.
 	for _, date := range []string{"2026-12-01", "2026-12-08", "2026-12-15", "2026-12-22", "2026-12-29"} {
-		require.NoError(t, d.EnsureNight(t.Context(), dbsqlc.EnsureNightParams{Date: date, Version: date}))
+		require.NoError(t, d.EnsureNight(t.Context(), date))
 		require.NoError(t, d.SetSchedule(t.Context(), dbsqlc.SetScheduleParams{
 			Date: date, Cancelled: 1, Note: sql.NullString{String: "Christmas break", Valid: true},
 		}))

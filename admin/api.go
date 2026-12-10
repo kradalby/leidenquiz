@@ -2,14 +2,15 @@ package admin
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"io"
 	"mime"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/kradalby/leidenquiz/db/dbsqlc"
@@ -39,6 +40,7 @@ type NewAlias struct {
 var (
 	errStale     = errors.New("stale")
 	errNotPlayed = errors.New("not_played")
+	errTrailing  = errors.New("data after the JSON document")
 	// errDiscard rolls back a dry run or a refused upload; the Report
 	// still says what would have happened.
 	errDiscard = errors.New("discard")
@@ -62,8 +64,13 @@ func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string,
 		return rep, errNotPlayed
 	}
 
-	rep.Version = n.Version
-	if !dry && exists && u.Version != n.Version {
+	// The one version covers a night without a row too: a dry run of a new
+	// date can still go stale through team edits.
+	if rep.Version, err = q.GetVersion(ctx); err != nil {
+		return rep, err
+	}
+
+	if !dry && u.Version != rep.Version {
 		return rep, errStale
 	}
 
@@ -79,7 +86,7 @@ func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string,
 
 	lines, caps, problems := quiz.Plan(u, known, stored)
 	// A copy: replaceResults gives new teams ids, which a dry run rolls back.
-	rep.Rows, rep.Caps = slices.Clone(lines), points(caps)
+	rep.Rows, rep.Caps = append([]quiz.Line{}, lines...), points(caps)
 
 	for _, l := range lines {
 		if l.How == "new" {
@@ -99,7 +106,7 @@ func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string,
 
 	// A dry run writes too and then rolls back, so it meets every check a
 	// real upload does.
-	if err := q.EnsureNight(ctx, dbsqlc.EnsureNightParams{Date: date, Version: rand.Text()}); err != nil {
+	if err := q.EnsureNight(ctx, date); err != nil {
 		return rep, err
 	}
 
@@ -119,10 +126,10 @@ func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string,
 		}
 	}
 
-	if needed, err := settleTiebreak(ctx, q, n, date, u.Tiebreak); err != nil {
+	if problem, err := settleTiebreak(ctx, q, n, date, u.Tiebreak); err != nil {
 		return rep, err
-	} else if needed {
-		rep.Errors = []quiz.Problem{{Code: "tiebreak_needed"}}
+	} else if problem != "" {
+		rep.Errors = []quiz.Problem{{Code: problem}}
 
 		return rep, errDiscard
 	}
@@ -131,34 +138,43 @@ func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string,
 		return rep, errDiscard
 	}
 
-	rep.Rows, rep.Version, rep.Saved = lines, rand.Text(), true
+	rep.Rows, rep.Saved = lines, true
+	rep.Version, err = q.BumpVersion(ctx)
 
-	return rep, q.SetVersion(ctx, dbsqlc.SetVersionParams{Date: date, Version: rep.Version})
+	return rep, err
 }
 
-// settleTiebreak keeps the stored pick only while that team still ties for
-// first, and takes pick when it is one of the tied. needed means a published
-// night would be left with an unbroken tie, so it would not be publishable.
-func settleTiebreak(ctx context.Context, q *dbsqlc.Queries, n dbsqlc.Night, date string, pick int64) (bool, error) {
+// settleTiebreak keeps the stored pick only while two or more teams tie for
+// first and it is one of them: a pick from an earlier tie must not decide a
+// later one. pick replaces it, and must be one of the tied. A problem code
+// means nothing may be saved: tiebreak_needed when a published night would
+// be left with an unbroken tie, so it would not be publishable.
+func settleTiebreak(ctx context.Context, q *dbsqlc.Queries, n dbsqlc.Night, date string, pick int64) (string, error) {
 	tied, err := leaders(ctx, q, date)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 
+	tie := len(tied) > 1
+
 	tb := n.TiebreakTeamID
-	if !slices.Contains(tied, tb.Int64) {
+	if !tie || !slices.Contains(tied, tb.Int64) {
 		tb = sql.NullInt64{}
 	}
 
-	if len(tied) > 1 && slices.Contains(tied, pick) {
+	if pick != 0 {
+		if !tie || !slices.Contains(tied, pick) {
+			return "bad_tiebreak", nil
+		}
+
 		tb = sql.NullInt64{Int64: pick, Valid: true}
 	}
 
-	if n.Released != 0 && len(tied) > 1 && !tb.Valid {
-		return true, nil
+	if n.Released != 0 && tie && !tb.Valid {
+		return "tiebreak_needed", nil
 	}
 
-	return false, q.SetTiebreak(ctx, dbsqlc.SetTiebreakParams{Date: date, TiebreakTeamID: tb})
+	return "", q.SetTiebreak(ctx, dbsqlc.SetTiebreakParams{Date: date, TiebreakTeamID: tb})
 }
 
 // replaceResults stores lines as the night's results, creating new teams and
@@ -378,7 +394,11 @@ func (a *Admin) apiNight(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 
-		out.Version, out.Released = n.Version, n.Released != 0
+		out.Released = n.Released != 0
+
+		if out.Version, err = q.GetVersion(ctx); err != nil {
+			return err
+		}
 
 		caps, err := tenths(n.RoundCaps)
 		if err != nil {
@@ -437,7 +457,8 @@ func nullInt(n sql.NullInt64) *int64 {
 	return &n.Int64
 }
 
-// maxUpload bounds an upload body; a night of 30 teams is a few KB.
+// maxUpload bounds an upload body: MaxTeams rows of long names and 30
+// rounds fit well inside it.
 const maxUpload = 1 << 20
 
 func (a *Admin) putResults(w http.ResponseWriter, r *http.Request) {
@@ -453,6 +474,17 @@ func (a *Admin) putResults(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Absent is a real upload; anything present must say which, so a
+	// misspelt dry run never saves.
+	var dry bool
+	if query := r.URL.Query(); query.Has("dry_run") {
+		if dry, err = strconv.ParseBool(query.Get("dry_run")); err != nil {
+			apiError(w, http.StatusBadRequest, "bad_dry_run")
+
+			return
+		}
+	}
+
 	// qlimaster files carry a numeric file-format "version": only a string
 	// is a night version.
 	var body struct {
@@ -461,7 +493,25 @@ func (a *Admin) putResults(w http.ResponseWriter, r *http.Request) {
 		Version any `json:"version"`
 	}
 
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxUpload)).Decode(&body); err != nil {
+	// One JSON document: a second one after it would be silently dropped.
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxUpload))
+	if err = dec.Decode(&body); err == nil && dec.Decode(&struct{}{}) != io.EOF {
+		err = errTrailing
+	}
+
+	var tooBig *http.MaxBytesError
+	var wrongType *json.UnmarshalTypeError
+
+	switch {
+	case errors.As(err, &tooBig):
+		apiError(w, http.StatusRequestEntityTooLarge, "too_large")
+
+		return
+	case errors.As(err, &wrongType):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad_json", "field": wrongType.Field})
+
+		return
+	case err != nil:
 		apiError(w, http.StatusBadRequest, "bad_json")
 
 		return
@@ -469,7 +519,6 @@ func (a *Admin) putResults(w http.ResponseWriter, r *http.Request) {
 
 	u := body.Upload
 	u.Version, _ = body.Version.(string)
-	dry := r.URL.Query().Get("dry_run") == "1"
 
 	var rep Report
 

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -8,6 +9,8 @@ import (
 
 	"github.com/chasefleming/elem-go"
 	"github.com/chasefleming/elem-go/attrs"
+
+	"github.com/kradalby/leidenquiz/quiz"
 )
 
 // AdminSettings is the settings form's values, as typed.
@@ -22,6 +25,8 @@ type AdminSettings struct {
 	BookingURL  string
 	DefaultRoom string
 	Prompt      string
+	// DefaultPrompt is shown to copy back after the prompt was changed.
+	DefaultPrompt string
 }
 
 // AdminNightRow is a night in the admin list.
@@ -78,7 +83,11 @@ type AdminScores struct {
 	Rows []ScoreRow
 	// Blank is how many empty rows follow Rows.
 	Blank int
-	Teams []TeamChoice
+	// MinRounds is the rounds saved, which the sheet may not hide.
+	MinRounds int
+	Teams     []TeamChoice
+	// Spellings are the stored aliases, suggested beside team names.
+	Spellings []string
 }
 
 // ScoreRow is one team's line in the scores editor.
@@ -136,7 +145,7 @@ func AdminPage(site Site, title, flash, problem string, body ...elem.Node) *elem
 // field is a labelled input; extra may set attrs.ID when two forms on one
 // page share a field name.
 func field(label, name, value string, extra attrs.Props) elem.Node {
-	p := attrs.Props{attrs.Name: name, attrs.ID: name, attrs.Value: value, attrs.Class: inputClass, attrs.Type: "text"}
+	p := attrs.Props{attrs.Name: name, attrs.ID: name, attrs.Value: attr(value), attrs.Class: inputClass, attrs.Type: "text"}
 	for k, v := range extra {
 		p[k] = v
 	}
@@ -155,7 +164,18 @@ func check(label, name string, on bool) elem.Node {
 }
 
 func hidden(name, value string) elem.Node {
-	return elem.Input(attrs.Props{attrs.Type: "hidden", attrs.Name: name, attrs.Value: value})
+	return elem.Input(attrs.Props{attrs.Type: "hidden", attrs.Name: name, attrs.Value: attr(value)})
+}
+
+// attr works around elem-go taking a value wrapped in apostrophes for one
+// already quoted and dropping them, so 'allo allo' would post as allo allo.
+// Wrapped once more, elem-go strips only the added pair and escapes the rest.
+func attr(v string) string {
+	if len(v) >= 2 && strings.HasPrefix(v, "'") && strings.HasSuffix(v, "'") {
+		return "'" + v + "'"
+	}
+
+	return v
 }
 
 func submit(label string) elem.Node {
@@ -206,9 +226,22 @@ func AdminSettingsPage(site Site, s AdminSettings, flash, problem string) *elem.
 			elem.Label(attrs.Props{attrs.For: "upload_prompt", attrs.Class: "flex min-w-0 flex-col gap-1 text-sm font-medium"},
 				elem.Text("Upload prompt"),
 				elem.Textarea(attrs.Props{attrs.Name: "upload_prompt", attrs.ID: "upload_prompt", attrs.Rows: "12", attrs.Class: textareaClass}, elem.Text(s.Prompt))),
-			note("Shown on each night's page to paste into an LLM agent with the score file. {admin} becomes the admin address, {base} the public site address, {date} the night's date."),
+			note("Shown on each played night's page to paste into an LLM agent with the score file; empty hides it. {admin} becomes the admin address, {base} the public site address, {date} the night's date."),
 			submit("Save settings"),
 		),
+		elem.Details(attrs.Props{attrs.Class: stackClass},
+			elem.Summary(attrs.Props{attrs.Class: "min-h-11 cursor-pointer font-semibold"}, elem.Text("Default upload prompt")),
+			note("The prompt the site started with, to copy back into the field above."),
+			copyBox("default-prompt", "Default upload prompt", s.DefaultPrompt),
+		),
+	)
+}
+
+// copyBox is read-only text with a button that copies it.
+func copyBox(id, label, text string) elem.Node {
+	return elem.Fragment(
+		elem.Textarea(attrs.Props{attrs.ID: id, attrs.Readonly: "true", attrs.Rows: "12", attrs.AriaLabel: label, attrs.Class: textareaClass}, elem.Text(text)),
+		elem.Button(attrs.Props{attrs.Type: "button", "data-copy": id, attrs.Class: "min-h-11 self-start rounded-full bg-ink px-6 font-semibold text-paper"}, elem.Text("Copy prompt")),
 	)
 }
 
@@ -332,16 +365,16 @@ func AdminNightPage(site Site, n AdminNight, flash, problem string) *elem.Elemen
 		section("Publish", form(base+"/publish", "publish", publishControls(n)...)),
 	}
 
-	if n.Prompt != "" {
-		body = append(body, section("Upload scores",
-			note("Paste this into an LLM agent together with the score file."),
-			elem.Textarea(attrs.Props{attrs.ID: "prompt", attrs.Readonly: "true", attrs.Rows: "12", attrs.AriaLabel: "Upload prompt", attrs.Class: textareaClass}, elem.Text(n.Prompt)),
-			elem.Button(attrs.Props{attrs.Type: "button", "data-copy": "prompt", attrs.Class: "min-h-11 self-start rounded-full bg-ink px-6 font-semibold text-paper"}, elem.Text("Copy prompt")),
-		))
-	}
-
+	// Scores are for nights that were played.
 	if !n.Future && !n.Cancelled {
-		body = append(body, section("Scores", scoresForms(base, n.Scores)...))
+		if n.Prompt != "" {
+			body = append(body, section("Upload scores",
+				note("Paste this into an LLM agent together with the score file."),
+				copyBox("prompt", "Upload prompt", n.Prompt),
+			))
+		}
+
+		body = append(body, section("Scores", scoresForm(base, n.Scores)))
 	}
 
 	if len(n.Tied) > 1 {
@@ -424,11 +457,12 @@ func tiebreak(base string, n AdminNight) elem.Node {
 
 const cellClass = "min-h-11 w-16 rounded-lg border-[1.5px] border-muted bg-white px-2 text-base"
 
-// scoresForms are the round count, which only changes what is shown, and
-// the table that saves the night's scores the way an upload does.
-func scoresForms(base string, s AdminScores) []elem.Node {
+// scoresForm is the table that saves the night's scores the way an upload
+// does. Its Show button posts the same form to redraw it at another size,
+// so nothing typed is lost.
+func scoresForm(base string, s AdminScores) elem.Node {
 	input := func(name, value, label, class string, extra attrs.Props) elem.Node {
-		p := attrs.Props{attrs.Type: "text", attrs.Name: name, attrs.Value: value, attrs.AriaLabel: label, attrs.Class: class}
+		p := attrs.Props{attrs.Type: "text", attrs.Name: name, attrs.Value: attr(value), attrs.AriaLabel: label, attrs.Class: class}
 		for k, v := range extra {
 			p[k] = v
 		}
@@ -447,7 +481,7 @@ func scoresForms(base string, s AdminScores) []elem.Node {
 	for k, c := range s.Caps {
 		round := strconv.Itoa(k + 1)
 		head = append(head, th(round))
-		caps = append(caps, input("cap-"+round, c, "Round "+round+" maximum", cellClass, attrs.Props{inputMode: "numeric", attrs.Placeholder: "10"}))
+		caps = append(caps, input("cap-"+round, c, "Round "+round+" maximum", cellClass, attrs.Props{inputMode: "decimal", attrs.Placeholder: "10"}))
 	}
 
 	head = append(head, th("Total"))
@@ -487,7 +521,14 @@ func scoresForms(base string, s AdminScores) []elem.Node {
 			cells = append(cells, input("r"+n+"-"+round, v, label+" round "+round, cellClass, number))
 		}
 
-		cells = append(cells, input("total"+n, r.Total, label+" total", cellClass, number))
+		// A row with round scores has their sum as its total, shown and
+		// never sent.
+		if sum, ok := roundSum(r.Rounds); ok && r.Total == "" {
+			cells = append(cells, elem.Td(attrs.Props{attrs.Class: "p-1 px-2 text-right tabular-nums"}, elem.Text(sum)))
+		} else {
+			cells = append(cells, input("total"+n, r.Total, label+" total", cellClass, number))
+		}
+
 		rows = append(rows, elem.Tr(nil, cells...))
 
 		if len(r.Problems) > 0 {
@@ -496,29 +537,62 @@ func scoresForms(base string, s AdminScores) []elem.Node {
 		}
 	}
 
-	names := make([]elem.Node, 0, len(s.Teams))
+	names := make([]elem.Node, 0, len(s.Teams)+len(s.Spellings))
 	for _, t := range s.Teams {
-		names = append(names, elem.Option(attrs.Props{attrs.Value: t.Name}, elem.Text("")))
+		names = append(names, elem.Option(attrs.Props{attrs.Value: attr(t.Name)}, elem.Text("")))
 	}
 
-	return []elem.Node{
-		elem.Form(attrs.Props{attrs.Method: "get", attrs.Action: base, attrs.Class: "flex flex-wrap items-end gap-3"},
-			field("Rounds", "rounds", strconv.Itoa(len(s.Caps)), attrs.Props{attrs.Type: "number", attrs.Min: strconv.Itoa(len(s.Caps))}),
-			field("Rows", "rows", strconv.Itoa(len(s.Rows)+s.Blank), attrs.Props{attrs.Type: "number", attrs.Min: strconv.Itoa(len(s.Rows) + s.Blank)}),
-			submit("Show"),
-		),
-		form(base+"/scores", "scores",
-			note("Saving replaces the night's scores, checked like an upload. Pick a team when a name is new or spelt differently. "+
-				"Clear a name to remove that team. Give round scores or a total, not both."),
-			hidden("version", s.Version),
-			hidden("rows", strconv.Itoa(len(s.Rows)+s.Blank)),
-			hidden("rounds", strconv.Itoa(len(s.Caps))),
-			elem.Div(attrs.Props{attrs.Class: "overflow-x-auto"},
-				elem.Table(attrs.Props{attrs.Class: "text-left text-sm"}, rows...)),
-			elem.Datalist(attrs.Props{attrs.ID: "team-names"}, names...),
-			submit("Save scores"),
-		),
+	for _, sp := range s.Spellings {
+		names = append(names, elem.Option(attrs.Props{attrs.Value: attr(sp)}, elem.Text("")))
 	}
+
+	shown := len(s.Rows) + s.Blank
+
+	return form(base+"/scores", "scores",
+		elem.Div(attrs.Props{attrs.Class: "flex flex-wrap items-end gap-3"},
+			field("Rounds", "show-rounds", strconv.Itoa(len(s.Caps)),
+				attrs.Props{attrs.Type: "number", attrs.Min: strconv.Itoa(s.MinRounds), attrs.Max: strconv.Itoa(quiz.MaxRounds)}),
+			field("Rows", "show-rows", strconv.Itoa(shown),
+				attrs.Props{attrs.Type: "number", attrs.Min: strconv.Itoa(len(s.Rows)), attrs.Max: strconv.Itoa(quiz.MaxTeams)}),
+			elem.Button(attrs.Props{attrs.Type: "submit", attrs.Name: "show", attrs.Value: "1", attrs.Class: "min-h-11 rounded-full border-[1.5px] border-ink px-6 font-semibold"},
+				elem.Text("Show")),
+		),
+		note("Show changes the rounds and rows on the sheet and keeps what is typed; only Save scores saves. "+
+			"Saving replaces the night's scores, checked like an upload. Pick a team when a name is new or spelt differently. "+
+			"Clear a name to remove that team. Give round scores or a total, not both."),
+		hidden("version", s.Version),
+		hidden("rows", strconv.Itoa(shown)),
+		hidden("rounds", strconv.Itoa(len(s.Caps))),
+		elem.Div(attrs.Props{attrs.Class: "overflow-x-auto"},
+			elem.Table(attrs.Props{attrs.Class: "text-left text-sm"}, rows...)),
+		elem.Datalist(attrs.Props{attrs.ID: "team-names"}, names...),
+		submit("Save scores"),
+	)
+}
+
+// roundSum adds up typed round scores; false when there are none or one is
+// not a number.
+func roundSum(rounds []string) (string, bool) {
+	var tenths int64
+
+	seen := false
+
+	for _, v := range rounds {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+
+		f, err := strconv.ParseFloat(strings.Replace(v, ",", ".", 1), 64)
+		if err != nil || f < 0 {
+			return "", false
+		}
+
+		tenths += int64(math.Round(f * 10))
+		seen = true
+	}
+
+	return Points(tenths), seen
 }
 
 func musicForm(base string, n AdminNight) elem.Node {

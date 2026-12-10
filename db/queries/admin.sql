@@ -4,8 +4,7 @@ UPDATE settings SET weekday = ?, start_time = ?, fee_cents = ?, arrive_note = ?,
 WHERE id = 1;
 
 -- name: EnsureNight :exec
--- A new night gets its random version; an existing one is left alone.
-INSERT OR IGNORE INTO nights (date, version) VALUES (?, ?);
+INSERT OR IGNORE INTO nights (date) VALUES (?);
 
 -- name: SetSchedule :exec
 UPDATE nights SET start_time = ?, room = ?, note = ?, cancelled = ? WHERE date = ?;
@@ -87,9 +86,6 @@ INSERT OR IGNORE INTO team_aliases (spelling, team_id) VALUES (?, ?);
 -- name: SetRoundCaps :exec
 UPDATE nights SET round_caps = ? WHERE date = ?;
 
--- name: SetVersion :exec
-UPDATE nights SET version = ? WHERE date = ?;
-
 -- name: GetTeam :one
 SELECT * FROM teams WHERE id = ?;
 
@@ -99,7 +95,7 @@ SELECT * FROM team_aliases WHERE spelling = ?;
 -- name: RenameTeam :exec
 UPDATE teams SET name = ?, name_key = ? WHERE id = ?;
 
--- name: DeleteAlias :exec
+-- name: DeleteAlias :execrows
 DELETE FROM team_aliases WHERE spelling = ? AND team_id = ?;
 
 -- name: MoveResults :exec
@@ -121,7 +117,8 @@ SELECT a.date FROM results a JOIN results b ON b.date = a.date
 WHERE a.team_id = sqlc.arg(one) AND b.team_id = sqlc.arg(other)
 ORDER BY a.date;
 
--- name: RenewVersions :exec
--- A team edit can change how any pending upload's names match, so every
--- night's dry run goes stale; team edits are rare.
-UPDATE nights SET version = lower(hex(randomblob(16)));
+-- name: GetVersion :one
+SELECT version FROM settings WHERE id = 1;
+
+-- name: BumpVersion :one
+UPDATE settings SET version = lower(hex(randomblob(16))) WHERE id = 1 RETURNING version;
