@@ -87,9 +87,10 @@ func results(rs []Placed, rounds int) elem.Node {
 			name = append(name, elem.Span(attrs.Props{attrs.Class: "ml-2 rounded-full bg-chip px-2 py-0.5 text-xs font-medium whitespace-nowrap text-muted"}, elem.Text("7+ players")))
 		}
 
+		// The team stays in view while the rounds scroll on a phone.
 		cells := []elem.Node{
 			elem.Td(attrs.Props{attrs.Class: "w-12 py-3.5 pr-2 pl-5"}, placeChip(r.Place)),
-			elem.Td(attrs.Props{attrs.Class: "px-2 py-3.5 font-semibold"}, name...),
+			elem.Th(attrs.Props{attrs.Scope: "row", attrs.Class: "sticky left-0 bg-white px-2 py-3.5 text-left font-semibold"}, name...),
 		}
 		for i := range rounds {
 			cells = append(cells, roundCell(r, i))
@@ -101,7 +102,7 @@ func results(rs []Placed, rounds int) elem.Node {
 
 	head := []elem.Node{
 		elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "py-3.5 pr-2 pl-5 font-medium"}, elem.Text("Place")),
-		elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "px-2 py-3.5 font-medium"}, elem.Text("Team")),
+		elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "sticky left-0 bg-paper px-2 py-3.5 font-medium"}, elem.Text("Team")),
 	}
 	for i := range rounds {
 		n := itoa(i + 1)
@@ -111,10 +112,33 @@ func results(rs []Placed, rounds int) elem.Node {
 
 	head = append(head, elem.Th(attrs.Props{attrs.Scope: "col", attrs.Class: "py-3.5 pr-5 pl-2 text-right font-medium"}, elem.Text("Points")))
 
-	return elem.Section(attrs.Props{attrs.Class: "overflow-x-auto rounded-[20px] border-[1.5px] border-ink bg-white"},
+	// relative: the sr-only text is absolute, and must be clipped by this
+	// box instead of widening the page.
+	table := elem.Section(attrs.Props{attrs.Class: "relative overflow-x-auto rounded-[20px] border-[1.5px] border-ink bg-white"},
 		elem.Table(attrs.Props{attrs.Class: "w-full border-collapse text-base tabular-nums"},
 			elem.THead(nil, elem.Tr(attrs.Props{attrs.Class: "bg-paper text-left text-[13px] text-muted"}, head...)),
 			elem.TBody(nil, rows...),
+		),
+	)
+
+	perfect := false
+	for _, r := range rs {
+		for _, p := range r.Perfect {
+			perfect = perfect || p
+		}
+	}
+
+	if !perfect {
+		return table
+	}
+
+	// The cells' title never shows on a touch screen; screen readers have
+	// their own text.
+	return elem.Div(attrs.Props{attrs.Class: "flex flex-col gap-2"},
+		table,
+		elem.P(attrs.Props{attrs.Class: "m-0 text-sm text-muted", attrs.AriaHidden: "true"},
+			elem.Span(attrs.Props{attrs.Class: "rounded bg-red px-1.5 py-0.5 font-semibold whitespace-nowrap text-white"}, elem.Text("10")),
+			elem.Text(" a perfect round: the most it could score."),
 		),
 	)
 }
@@ -131,7 +155,7 @@ func roundCell(r Placed, i int) elem.Node {
 	}
 
 	return elem.Td(attrs.Props{attrs.Class: "px-1.5 py-3.5 text-center"},
-		elem.Span(attrs.Props{attrs.Title: "Perfect round", attrs.Class: "rounded bg-red px-1.5 py-0.5 font-semibold text-white"},
+		elem.Span(attrs.Props{attrs.Title: "Perfect round", attrs.Class: "rounded bg-red px-1.5 py-0.5 font-semibold whitespace-nowrap text-white"},
 			elem.Text(text), elem.Span(attrs.Props{attrs.Class: "sr-only"}, elem.Text(", perfect round")),
 		),
 	)
