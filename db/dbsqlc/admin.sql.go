@@ -387,6 +387,34 @@ func (q *Queries) ListNightsBefore(ctx context.Context, arg ListNightsBeforePara
 	return items, nil
 }
 
+const listRawNames = `-- name: ListRawNames :many
+SELECT DISTINCT raw_name FROM results ORDER BY raw_name
+`
+
+// Every spelling a result was entered under.
+func (q *Queries) ListRawNames(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listRawNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var raw_name string
+		if err := rows.Scan(&raw_name); err != nil {
+			return nil, err
+		}
+		items = append(items, raw_name)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTeams = `-- name: ListTeams :many
 SELECT id, name, name_key FROM teams ORDER BY name
 `

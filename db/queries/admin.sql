@@ -122,3 +122,7 @@ SELECT version FROM settings WHERE id = 1;
 
 -- name: BumpVersion :one
 UPDATE settings SET version = lower(hex(randomblob(16))) WHERE id = 1 RETURNING version;
+
+-- name: ListRawNames :many
+-- Every spelling a result was entered under.
+SELECT DISTINCT raw_name FROM results ORDER BY raw_name;

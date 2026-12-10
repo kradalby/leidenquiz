@@ -678,6 +678,15 @@ func TestScoresFormNewNightRounds(t *testing.T) {
 	require.Contains(t, page, `id="show-rounds" max="30" min="5"`)
 	require.Contains(t, page, `<td class="p-1 px-2 text-right tabular-nums">25</td>`, "the total of round scores is shown")
 	require.NotContains(t, page, `name="total0"`, "and not sent")
+	require.Contains(t, page, `action="/admin/nights/2026-11-24/scores#scores"`, "a redraw lands on the sheet")
+
+	// A cell no save takes gives no total, not garbage.
+	v = formFields(t, page, "/admin/nights/2026-11-24/scores")
+	v.Set("r0-2", "Inf")
+	w = f.raw(t, http.MethodPost, "/admin/nights/2026-11-24/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.NotContains(t, w.Body.String(), "922")
+	require.Contains(t, w.Body.String(), `name="total0"`, "a total field instead")
 }
 
 // formFields reads the fields a browser would submit from the form whose
@@ -686,6 +695,10 @@ func formFields(t *testing.T, page, action string) url.Values {
 	t.Helper()
 
 	_, form, ok := strings.Cut(page, `action="`+action+`"`)
+	if !ok { // an action with a fragment
+		_, form, ok = strings.Cut(page, `action="`+action+`#`)
+	}
+
 	require.True(t, ok, action)
 	form, _, ok = strings.Cut(form, "</form>")
 	require.True(t, ok, action)
@@ -780,7 +793,7 @@ func TestScoresFormStale(t *testing.T) {
 		"version": {"old"}, "rows": {"1"}, "rounds": {"1"}, "name0": {"A"}, "r0-1": {"5"},
 	})
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
-	require.Contains(t, w.Body.String(), "changed elsewhere since this page was opened")
+	require.Contains(t, w.Body.String(), "Something changed elsewhere since this page was opened")
 	require.Zero(t, f.changed)
 	require.Equal(t, int64(1), count(t, f, "2026-11-24"))
 
@@ -1000,4 +1013,27 @@ func TestEditsStaleDryRuns(t *testing.T) {
 		require.Equal(t, http.StatusSeeOther, f.post(t, e.path, e.form, e.v).Code, e.form)
 		require.NotEqual(t, before, f.version(t), e.form)
 	}
+}
+
+// Aliases are suggested as a sheet wrote them, not as their folded key,
+// since a pick is saved as the raw name.
+func TestScoresFormSuggestsAliases(t *testing.T) {
+	f := newAdmin(t)
+	ctx := t.Context()
+	dbtest.Night(t, f.db, "2026-11-24", false)
+	id := dbtest.Team(t, f.db, "Top 10 or nothing")
+	require.NoError(t, f.db.InsertAlias(ctx, dbsqlc.InsertAliasParams{Spelling: "top 9 or nothing", TeamID: id}))
+	require.NoError(t, f.db.InsertResult(ctx, dbsqlc.InsertResultParams{Date: "2026-11-24", TeamID: id, Tenths: 50, RawName: "Top 9 or Nothing"}))
+
+	page := f.get(t, "/admin/nights/2026-11-24").Body.String()
+	require.Contains(t, page, `<option value="Top 9 or Nothing">`)
+	require.NotContains(t, page, `<option value="top 9 or nothing">`)
+}
+
+// A wrong type in a score names its row and round, like any bad score.
+func TestAPIWrongScoreType(t *testing.T) {
+	f := newAdmin(t)
+	w, rep := f.put(t, "2026-11-24", "?dry_run=1", team{"teams": []team{newTeam("A", 5), {"name": "B", "scores": team{"1": "9"}, "match": team{"new": true}}}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
+	require.Equal(t, []quiz.Problem{{Row: 2, Code: "bad_score", Round: 1}}, rep.Errors)
 }

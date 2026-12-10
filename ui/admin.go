@@ -548,8 +548,10 @@ func scoresForm(base string, s AdminScores) elem.Node {
 
 	shown := len(s.Rows) + s.Blank
 
-	return form(base+"/scores", "scores",
-		elem.Div(attrs.Props{attrs.Class: "flex flex-wrap items-end gap-3"},
+	// #scores: a redraw, by Show or by Enter in a cell, lands back on the
+	// sheet instead of the top of the page.
+	return form(base+"/scores#scores", "scores",
+		elem.Div(attrs.Props{attrs.ID: "scores", attrs.Class: "flex flex-wrap items-end gap-3"},
 			field("Rounds", "show-rounds", strconv.Itoa(len(s.Caps)),
 				attrs.Props{attrs.Type: "number", attrs.Min: strconv.Itoa(s.MinRounds), attrs.Max: strconv.Itoa(quiz.MaxRounds)}),
 			field("Rows", "show-rows", strconv.Itoa(shown),
@@ -559,7 +561,8 @@ func scoresForm(base string, s AdminScores) elem.Node {
 		),
 		note("Show changes the rounds and rows on the sheet and keeps what is typed; only Save scores saves. "+
 			"Saving replaces the night's scores, checked like an upload. Pick a team when a name is new or spelt differently. "+
-			"Clear a name to remove that team. Give round scores or a total, not both."),
+			"Clear a name to remove that team. Give round scores or a total, not both. "+
+			"A row's total of its rounds is updated by Show or Save; to give a total instead, clear its rounds and press Show."),
 		hidden("version", s.Version),
 		hidden("rows", strconv.Itoa(shown)),
 		hidden("rounds", strconv.Itoa(len(s.Caps))),
@@ -583,8 +586,9 @@ func roundSum(rounds []string) (string, bool) {
 			continue
 		}
 
+		// Only what a save could take: no Inf, NaN or overflow.
 		f, err := strconv.ParseFloat(strings.Replace(v, ",", ".", 1), 64)
-		if err != nil || f < 0 {
+		if err != nil || !(f >= 0 && f <= quiz.MaxPoints) {
 			return "", false
 		}
 

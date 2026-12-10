@@ -501,8 +501,23 @@ func (a *Admin) nightView(r *http.Request, date string) (ui.AdminNight, error) {
 			return err
 		}
 
+		// Aliases are stored folded; suggest them as some sheet wrote them,
+		// since a pick becomes the raw name.
+		aliased := map[string]bool{}
 		for _, al := range aliases {
-			v.Scores.Spellings = append(v.Scores.Spellings, al.Spelling)
+			aliased[al.Spelling] = true
+		}
+
+		raws, err := q.ListRawNames(ctx)
+		if err != nil {
+			return err
+		}
+
+		for _, raw := range raws {
+			if k := quiz.Key(raw); aliased[k] {
+				v.Scores.Spellings = append(v.Scores.Spellings, raw)
+				delete(aliased, k)
+			}
 		}
 
 		n, err := q.GetNight(ctx, date)
@@ -1183,7 +1198,7 @@ func (a *Admin) saveScores(w http.ResponseWriter, r *http.Request) {
 		a.scoresAgain(w, r, date, http.StatusUnprocessableEntity, string(bad), nil, false)
 	case errors.Is(err, errStale):
 		a.scoresAgain(w, r, date, http.StatusUnprocessableEntity,
-			"Scores or teams changed elsewhere since this page was opened. Check the sheet and save again.", nil, true)
+			"Something changed elsewhere since this page was opened: scores, teams or any night. Check the sheet and save again.", nil, true)
 	case errors.Is(err, errNotPlayed):
 		a.scoresAgain(w, r, date, http.StatusUnprocessableEntity, "A night gets scores on its date or later, and a cancelled night none.", nil, false)
 	case errors.Is(err, errDiscard):
