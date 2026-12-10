@@ -376,3 +376,37 @@ func TestPlanStoredRounds(t *testing.T) {
 	_, _, problems = Plan(Upload{Teams: []UploadTeam{{Name: "B", Total: f(2*MaxPoints + 1)}}}, known, []int64{100, 100})
 	require.Equal(t, []Problem{{Row: 1, Code: "bad_score"}}, problems)
 }
+
+// A config that only sets caps, as a spreadsheet's, keeps the stored round
+// count.
+func TestPlanConfigWithoutRounds(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	known := []KnownTeam{darkHorse, {ID: 2, Name: "B", Keys: []string{"b"}}}
+	eight := []int64{100, 100, 100, 100, 100, 100, 100, 100}
+
+	_, caps, problems := Plan(Upload{Config: &Config{MaxPoints: 12}, Teams: []UploadTeam{
+		{Name: "Dark Horse", Scores: scores(5)},
+		{Name: "B", Total: f(1500)},
+	}}, known, eight)
+	require.Empty(t, problems)
+	require.Equal(t, []int64{120, 120, 120, 120, 120, 120, 120, 120}, caps)
+}
+
+// A value of the wrong type is refused with its row, not as a bare decode
+// error.
+func TestPlanWrongTypes(t *testing.T) {
+	var u Upload
+	require.NoError(t, json.Unmarshal([]byte(`{"teams":[
+		{"name":"Dark Horse","scores":{"1":5}},
+		{"name":"B","scores":{"1":5,"2":"9"}},
+		{"name":"C","scores":[5]},
+		{"name":"D","scores":{"1":5},"players":true}]}`), &u))
+
+	known := []KnownTeam{darkHorse, {ID: 2, Name: "B", Keys: []string{"b"}}, {ID: 3, Name: "C", Keys: []string{"c"}}, {ID: 4, Name: "D", Keys: []string{"d"}}}
+	_, _, problems := Plan(u, known, nil)
+	require.Equal(t, []Problem{
+		{Row: 2, Code: "bad_score", Round: 2},
+		{Row: 3, Code: "bad_score"},
+		{Row: 4, Code: "bad_players"},
+	}, problems)
+}

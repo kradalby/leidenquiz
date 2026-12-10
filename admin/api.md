@@ -111,7 +111,8 @@ Other rules:
 - `scores` keys are round numbers from `"1"` to `"30"`, written plainly
   (`"03"` is refused). A missing key or `null` means unrecorded. An explicit
   `0` means zero. At most one decimal; 0 to 1000. A row whose scores are all
-  `null` has no scores.
+  `null` has no scores. A score that is not a number (`"9"`), or `scores`
+  that is not an object, is `bad_score` on its row.
 - `total` is allowed only without `scores` (totals-only archive rows), at
   most 1000 per round of the night (30 rounds when it has no round count).
   Otherwise the total is the sum of the rounds.
@@ -201,30 +202,30 @@ row. Lists are `[]` when empty, never `null`.
 
 ## Codes
 
-| HTTP | Code                | Means                                                                |
-| ---- | ------------------- | -------------------------------------------------------------------- |
-| 200  |                     | Dry run passed, or saved (`saved: true`, new `version`).             |
-| 400  | `bad_dry_run`       | `dry_run` is not `1`, `true`, `0` or `false`.                        |
-| 400  | `bad_json`          | Not one JSON document of this shape. A wrong type names its `field`. |
-| 404  | `no_night`          | GET of a night that does not exist.                                  |
-| 409  | `stale`             | `version` is not the current one. Dry-run again.                     |
-| 413  | `too_large`         | The body is over 1 MiB.                                              |
-| 415  | `content_type`      | Send `Content-Type: application/json`.                               |
-| 422  | `not_played`        | Future or cancelled night.                                           |
-| 422  | `unmatched_name`    | No team has this name or alias. Add `match`.                         |
-| 422  | `unknown_team`      | `match.team_id` is not a team.                                       |
-| 422  | `duplicate_team`    | Two rows are one team, or a new name or alias is taken.              |
-| 422  | `empty_name`        | A row has no name.                                                   |
-| 422  | `bad_name`          | A name is over 200 characters or has control characters.             |
-| 422  | `no_teams`          | `teams` is empty.                                                    |
-| 422  | `too_many_teams`    | More than 200 teams.                                                 |
-| 422  | `no_scores`         | A row has neither `scores` nor `total`.                              |
-| 422  | `total_with_scores` | A row has both.                                                      |
-| 422  | `bad_score`         | Out of range, more than one decimal, or a bad round key.             |
-| 422  | `bad_config`        | Rounds or a cap out of range, or a bad `round_max_points` key.       |
-| 422  | `bad_players`       | `players` is not a whole number from 1 to 100.                       |
-| 422  | `bad_tiebreak`      | `tiebreak_team_id` is not one of the teams tied for first.           |
-| 422  | `tiebreak_needed`   | Published night, tie for first: send `tiebreak_team_id`.             |
+| HTTP | Code                | Means                                                                                      |
+| ---- | ------------------- | ------------------------------------------------------------------------------------------ |
+| 200  |                     | Dry run passed, or saved (`saved: true`, new `version`).                                   |
+| 400  | `bad_dry_run`       | `dry_run` is not `1`, `true`, `0` or `false`.                                              |
+| 400  | `bad_json`          | Not one JSON document of this shape. A wrong type names its `field` path, without the row. |
+| 404  | `no_night`          | GET of a night that does not exist.                                                        |
+| 409  | `stale`             | `version` is not the current one. Dry-run again.                                           |
+| 413  | `too_large`         | The body is over 1 MiB.                                                                    |
+| 415  | `content_type`      | Send `Content-Type: application/json`.                                                     |
+| 422  | `not_played`        | Future or cancelled night.                                                                 |
+| 422  | `unmatched_name`    | No team has this name or alias. Add `match`.                                               |
+| 422  | `unknown_team`      | `match.team_id` is not a team.                                                             |
+| 422  | `duplicate_team`    | Two rows are one team, or a new name or alias is taken.                                    |
+| 422  | `empty_name`        | A row has no name.                                                                         |
+| 422  | `bad_name`          | A name is over 200 characters or has control characters.                                   |
+| 422  | `no_teams`          | `teams` is empty.                                                                          |
+| 422  | `too_many_teams`    | More than 200 teams.                                                                       |
+| 422  | `no_scores`         | A row has neither `scores` nor `total`.                                                    |
+| 422  | `total_with_scores` | A row has both.                                                                            |
+| 422  | `bad_score`         | Out of range, more than one decimal, or a bad round key.                                   |
+| 422  | `bad_config`        | Rounds or a cap out of range, or a bad `round_max_points` key.                             |
+| 422  | `bad_players`       | `players` is not a whole number from 1 to 100.                                             |
+| 422  | `bad_tiebreak`      | `tiebreak_team_id` is not one of the teams tied for first.                                 |
+| 422  | `tiebreak_needed`   | Published night, tie for first: send `tiebreak_team_id`.                                   |
 
 On any 4xx nothing is saved. A 500 is plain text: report it to the user.
 
