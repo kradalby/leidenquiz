@@ -62,37 +62,60 @@ type UploadTeam struct {
 type Players string
 
 func (p *Players) UnmarshalJSON(b []byte) error {
-	var s string
-	if err := json.Unmarshal(b, &s); err == nil {
-		*p = Players(s)
-
-		return nil
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
 	}
 
-	var n json.Number
+	// A number is kept as written, and anything else too, for Plan to
+	// refuse with its row: a decode error would not say which team.
+	switch v := v.(type) {
+	case string:
+		*p = Players(v)
+	case nil:
+		*p = ""
+	default:
+		*p = Players(b)
+	}
 
-	err := json.Unmarshal(b, &n)
-	*p = Players(n)
-
-	return err
+	return nil
 }
 
 // Scores is points by round number. A null is unrecorded, as a missing key
 // is: a blank spreadsheet cell must not become a zero.
 type Scores map[string]float64
 
-func (s *Scores) UnmarshalJSON(b []byte) error {
-	var m map[string]*float64
-	if err := json.Unmarshal(b, &m); err != nil || m == nil {
-		*s = nil
+// badScores is the key for scores that are not an object. It is no round,
+// and a value that is not a number becomes NaN, so Plan refuses either with
+// its row: a decode error would not say which team.
+const badScores = "scores"
 
+func (s *Scores) UnmarshalJSON(b []byte) error {
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
 		return err
 	}
 
+	m, ok := v.(map[string]any)
+	switch {
+	case v == nil:
+		*s = nil
+
+		return nil
+	case !ok:
+		*s = Scores{badScores: math.NaN()}
+
+		return nil
+	}
+
 	*s = make(Scores, len(m))
-	for k, v := range m {
-		if v != nil {
-			(*s)[k] = *v
+	for k, x := range m {
+		switch x := x.(type) {
+		case nil:
+		case float64:
+			(*s)[k] = x
+		default:
+			(*s)[k] = math.NaN()
 		}
 	}
 
@@ -255,12 +278,12 @@ func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Probl
 	return lines, caps, problems
 }
 
-// roundCount is the config's rounds, else the stored caps', or the last
-// round any team scored if later. A round past MaxRounds is refused per
-// row, so it does not count.
+// roundCount is the config's rounds when it gives any (qlimaster writes 0
+// for unset), else the stored caps', or the last round any team scored if
+// later. A round past MaxRounds is refused per row, so it does not count.
 func roundCount(u Upload, stored []int64) int {
 	n := len(stored)
-	if u.Config != nil {
+	if u.Config != nil && u.Config.Rounds > 0 {
 		n = u.Config.Rounds
 	}
 	for _, t := range u.Teams {
