@@ -59,11 +59,11 @@ func TestPlanAliasKey(t *testing.T) {
 
 func TestPlanMatch(t *testing.T) {
 	lines, problems := plan(t, []KnownTeam{darkHorse},
-		UploadTeam{Name: "Drak Hrose", Scores: scores(5), Match: &Match{TeamID: 1, Remember: true}})
+		UploadTeam{Name: "Drak Hrose", Scores: scores(5), Match: &Match{TeamID: 1, Remember: true, Name: "Renamed"}})
 	require.Empty(t, problems)
 	require.Equal(t, "match", lines[0].How)
 	require.True(t, lines[0].Remember)
-	require.Equal(t, "Dark Horse", lines[0].Team)
+	require.Equal(t, "Dark Horse", lines[0].Team, "match.name does not rename a known team")
 
 	_, problems = plan(t, []KnownTeam{darkHorse}, UploadTeam{Name: "X", Scores: scores(5), Match: &Match{TeamID: 99}})
 	require.Equal(t, []Problem{{Row: 1, Code: "unknown_team", Name: "X"}}, problems)
@@ -91,6 +91,37 @@ func TestPlanNew(t *testing.T) {
 		UploadTeam{Name: "Brand New", Scores: scores(5), Match: &Match{New: true}},
 		UploadTeam{Name: "brand new", Scores: scores(5), Match: &Match{New: true}})
 	require.Equal(t, []Problem{{Row: 2, Code: "duplicate_team", Name: "brand new"}}, problems)
+}
+
+func TestPlanNewDisplayName(t *testing.T) {
+	lines, problems := plan(t, nil, UploadTeam{Name: "geen  idee", Scores: scores(5), Match: &Match{New: true, Name: "Geen Idee"}})
+	require.Empty(t, problems)
+	require.Equal(t, "geen  idee", lines[0].Name, "the row keeps the spelling as sent")
+	require.Equal(t, "Geen Idee", lines[0].Team)
+	require.False(t, lines[0].Remember, "same key: nothing to remember")
+
+	lines, problems = plan(t, nil, UploadTeam{Name: "Geen Iede", Scores: scores(5), Match: &Match{New: true, Name: "Geen Idee"}})
+	require.Empty(t, problems)
+	require.False(t, lines[0].Remember, "a typo is no alias unless asked")
+
+	lines, problems = plan(t, nil, UploadTeam{Name: "gin listos", Scores: scores(5), Match: &Match{New: true, Name: "Dark Listos", Remember: true}})
+	require.Empty(t, problems)
+	require.True(t, lines[0].Remember, "remembered: the spelling as sent answers to the new team")
+
+	_, problems = plan(t, []KnownTeam{darkHorse}, UploadTeam{Name: "Dark Horse", Scores: scores(5), Match: &Match{New: true, Name: "Dark Horses"}})
+	require.Empty(t, problems, "a raw key another team owns is no collision unless remembered")
+
+	_, problems = plan(t, []KnownTeam{darkHorse}, UploadTeam{Name: "Dark Horse", Scores: scores(5), Match: &Match{New: true, Name: "Dark Horses", Remember: true}})
+	require.Equal(t, []Problem{{Row: 1, Code: "duplicate_team", Name: "Dark Horse"}}, problems)
+
+	_, problems = plan(t, []KnownTeam{darkHorse}, UploadTeam{Name: "dh", Scores: scores(5), Match: &Match{New: true, Name: "dark horse"}})
+	require.Equal(t, []Problem{{Row: 1, Code: "duplicate_team", Name: "dh"}}, problems, "the display name is taken")
+
+	_, problems = plan(t, nil, UploadTeam{Name: "x", Scores: scores(5), Match: &Match{New: true, Name: "bad\x00"}})
+	require.Equal(t, []Problem{{Row: 1, Code: "bad_name", Name: "bad\x00"}}, problems)
+
+	_, problems = plan(t, nil, UploadTeam{Name: "x", Scores: scores(5), Match: &Match{New: true, Name: "  "}})
+	require.Equal(t, []Problem{{Row: 1, Code: "empty_name", Name: "  "}}, problems)
 }
 
 func TestPlanNewCollides(t *testing.T) {
@@ -187,6 +218,9 @@ func TestPlanBounds(t *testing.T) {
 		{"cap finer than a tenth", &Config{MaxPoints: 10.55}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
 		{"padded cap key", &Config{RoundMaxPoints: map[string]float64{"03": 12}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
 		{"far cap key", &Config{RoundMaxPoints: map[string]float64{"31": 12}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
+		{"cap past the rounds", &Config{Rounds: 8, RoundMaxPoints: map[string]float64{"9": 10}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config", Round: 9}}, nil},
+		{"cap past the scored rounds", &Config{RoundMaxPoints: map[string]float64{"2": 10}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config", Round: 2}}, nil},
+		{"unset cap past the rounds", &Config{Rounds: 1, RoundMaxPoints: map[string]float64{"2": 0}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, []int64{100}},
 		{"almost one decimal", nil, UploadTeam{Name: "Dark Horse", Scores: scores(7.60000001)}, []Problem{{Row: 1, Code: "bad_score", Round: 1}}, nil},
 		{"tenths in binary", nil, UploadTeam{Name: "Dark Horse", Scores: scores(7.6, 0.1+0.2)}, nil, nil},
 	}

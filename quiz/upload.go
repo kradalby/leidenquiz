@@ -46,6 +46,8 @@ type Match struct {
 	TeamID   int64 `json:"team_id"`
 	Remember bool  `json:"remember"`
 	New      bool  `json:"new"`
+	// Name is a new team's display name, when not the spelling as sent.
+	Name string `json:"name"`
 }
 
 // UploadTeam is one qlimaster team row, plus an optional match.
@@ -215,6 +217,9 @@ func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Probl
 	}
 
 	n := roundCount(u, stored)
+	if r := capPast(u.Config, n); r > 0 {
+		return nil, nil, []Problem{{Code: "bad_config", Round: r}}
+	}
 	caps := roundCaps(u.Config, stored, n)
 	lines := make([]Line, len(u.Teams))
 	seenID := map[int64]bool{}
@@ -239,7 +244,9 @@ func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Probl
 			}
 			l.TeamID, l.Team, l.How, l.Remember = k.ID, k.Name, "match", t.Match.Remember
 		case t.Match != nil && t.Match.New:
-			l.Team, l.How = strings.TrimSpace(t.Name), "new"
+			if p := newTeam(&l, *t.Match, key); p != nil {
+				add(*p)
+			}
 		default:
 			k, ok := byKey[key]
 			if !ok {
@@ -258,12 +265,14 @@ func Plan(u Upload, known []KnownTeam, stored []int64) ([]Line, []int64, []Probl
 		if l.Remember && taken && owner.ID == l.TeamID {
 			l.Remember = false
 		}
-		claims := l.How == "new" || l.Remember
-		if l.TeamID != 0 && seenID[l.TeamID] || claims && (taken || claimed[key]) {
-			add(Problem{Code: "duplicate_team", Name: t.Name})
+		dup := l.TeamID != 0 && seenID[l.TeamID]
+		for _, c := range claims(l, key) {
+			_, taken := byKey[c]
+			dup = dup || taken || claimed[c]
+			claimed[c] = true
 		}
-		if claims {
-			claimed[key] = true
+		if dup {
+			add(Problem{Code: "duplicate_team", Name: t.Name})
 		}
 		if l.TeamID != 0 {
 			seenID[l.TeamID] = true
@@ -316,6 +325,58 @@ func badConfig(c *Config) bool {
 	}
 
 	return bad
+}
+
+// newTeam makes l a new team named m.Name, else the name as sent (key is
+// its key), or says why it cannot be.
+func newTeam(l *Line, m Match, key string) *Problem {
+	display := cmp.Or(m.Name, l.Name)
+	switch {
+	case Key(display) == "":
+		return &Problem{Code: "empty_name", Name: display}
+	case !NameOK(display):
+		return &Problem{Code: "bad_name", Name: display}
+	}
+
+	// The spelling as sent answers to the new team only when asked: a typo
+	// must not become an alias.
+	l.Team, l.How, l.Remember = strings.TrimSpace(display), "new", m.Remember && Key(display) != key
+
+	return nil
+}
+
+// capPast is the first round past n with a cap, 0 if none: a cap with no
+// round to cap is likely a misnumbering. Zero or less is unset, as
+// qlimaster writes 0 for unset.
+func capPast(c *Config, n int) int {
+	first := 0
+	if c == nil {
+		return first
+	}
+
+	for k, p := range c.RoundMaxPoints {
+		if r, _ := roundNumber(k); r > n && p > 0 && (first == 0 || r < first) {
+			first = r
+		}
+	}
+
+	return first
+}
+
+// claims is the keys a line takes for its team: a new team's name key and
+// a remembered spelling.
+func claims(l Line, key string) []string {
+	var out []string
+	if l.Remember {
+		out = append(out, key)
+	}
+
+	// A new team remembers only a spelling with another key than its name.
+	if l.How == "new" {
+		out = append(out, Key(l.Team))
+	}
+
+	return out
 }
 
 // roundCaps is the upload's config, else the stored caps widened to n

@@ -89,15 +89,11 @@ func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string,
 
 	lines, caps, problems := quiz.Plan(u, known, stored)
 	// A copy: replaceResults gives new teams ids, which a dry run rolls back.
-	rep.Rows, rep.Caps = append([]quiz.Line{}, lines...), points(caps)
+	rep.Rows, rep.Caps, rep.NewAliases = append([]quiz.Line{}, lines...), points(caps), newAliases(lines)
 
 	for _, l := range lines {
 		if l.How == "new" {
 			rep.NewTeams = append(rep.NewTeams, l.Team)
-		}
-
-		if l.Remember {
-			rep.NewAliases = append(rep.NewAliases, NewAlias{Spelling: quiz.Key(l.Name), TeamID: l.TeamID})
 		}
 	}
 
@@ -154,10 +150,23 @@ func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string,
 		return rep, errDiscard
 	}
 
-	rep.Rows, rep.Saved = lines, true
+	rep.Rows, rep.NewAliases, rep.Saved = lines, newAliases(lines), true
 	rep.Version, err = q.BumpVersion(ctx)
 
 	return rep, err
+}
+
+// newAliases is the spellings lines remember, with their teams' ids: 0 for
+// a new team until replaceResults has saved it.
+func newAliases(lines []quiz.Line) []NewAlias {
+	out := []NewAlias{}
+	for _, l := range lines {
+		if l.Remember {
+			out = append(out, NewAlias{Spelling: quiz.Key(l.Name), TeamID: l.TeamID})
+		}
+	}
+
+	return out
 }
 
 // settleTiebreak keeps the stored pick only while two or more teams tie for
@@ -194,7 +203,7 @@ func replaceResults(ctx context.Context, q *dbsqlc.Queries, date string, lines [
 		id := l.TeamID
 		if l.How == "new" {
 			var err error
-			if id, err = q.CreateTeam(ctx, dbsqlc.CreateTeamParams{Name: l.Team, NameKey: quiz.Key(l.Name)}); err != nil {
+			if id, err = q.CreateTeam(ctx, dbsqlc.CreateTeamParams{Name: l.Team, NameKey: quiz.Key(l.Team)}); err != nil {
 				return err
 			}
 

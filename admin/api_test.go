@@ -237,6 +237,30 @@ func TestAPIPublishedTiebreak(t *testing.T) {
 	require.Equal(t, b, f.night(t, "2026-11-24").TiebreakTeamID.Int64)
 }
 
+func TestAPINewTeamDisplayName(t *testing.T) {
+	f := newAdmin(t)
+	body := team{"teams": []team{
+		{"name": "geen idee", "scores": scores(5), "match": team{"new": true, "name": "Geen Idee"}},
+		{"name": "gin listos", "scores": scores(4), "match": team{"new": true, "name": "Dark Listos", "remember": true}},
+		{"name": "Quiz Quen", "scores": scores(3), "match": team{"new": true, "name": "Quiz Queen"}},
+	}}
+	w, rep := f.put(t, "2026-11-24", "?dry_run=1", body)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, []NewAlias{{Spelling: "gin listos"}}, rep.NewAliases, "a new team has no id in a dry run")
+
+	w, rep = f.put(t, "2026-11-24", "", body)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, []string{"Geen Idee", "Dark Listos", "Quiz Queen"}, rep.NewTeams)
+	require.Equal(t, "geen idee", rep.Rows[0].Name)
+
+	listos := dbtest.Team(t, f.db, "Dark Listos")
+	require.Equal(t, []NewAlias{{Spelling: "gin listos", TeamID: listos}}, rep.NewAliases, "saved: the real id")
+	require.Equal(t, map[string]int64{"gin listos": listos}, aliases(t, f), "only the remembered spelling is an alias")
+
+	w, _ = f.put(t, "2026-11-24", "", team{"teams": []team{known("Geen Idee", 5), known("gin listos", 4), known("Quiz Queen", 3)}})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+}
+
 // A qlimaster file as saved, with fields the API does not use.
 func TestAPIQlimasterFile(t *testing.T) {
 	f := newAdmin(t)
