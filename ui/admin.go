@@ -436,7 +436,7 @@ func publishControls(n AdminNight) []elem.Node {
 
 func tiebreak(base string, n AdminNight) elem.Node {
 	opts := make([]elem.Node, 0, 1+len(n.Tied))
-	opts = append(opts, elem.Option(attrs.Props{attrs.Value: ""}, elem.Text("Pick the winner")))
+	opts = append(opts, elem.Option(attrs.Props{attrs.Value: ""}, elem.Text("No pick: they share the win")))
 	for _, t := range n.Tied {
 		p := attrs.Props{attrs.Value: strconv.FormatInt(t.ID, 10)}
 		if t.ID == n.Tiebreak {
@@ -447,7 +447,7 @@ func tiebreak(base string, n AdminNight) elem.Node {
 	}
 
 	return form(base+"/tiebreak", "tiebreak",
-		note("These teams have the same top score. The tie-break question decides who wins."),
+		note("These teams have the same top score. Pick the team that won the tie-break question, or leave it unpicked and they all win."),
 		elem.Label(attrs.Props{attrs.For: "team", attrs.Class: "flex flex-col gap-1 text-sm font-medium"},
 			elem.Text("Winner"),
 			elem.Select(attrs.Props{attrs.Name: "team", attrs.ID: "team", attrs.Class: inputClass}, opts...)),

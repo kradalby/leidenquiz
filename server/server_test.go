@@ -139,6 +139,25 @@ func TestRoundBreakdown(t *testing.T) {
 	require.NotContains(t, body(t, get(t, h, "/rounds/2026-11-17")), "<abbr", "no rounds, no round columns")
 }
 
+func TestTiedNights(t *testing.T) {
+	d := dbtest.Open(t)
+	dbtest.Night(t, d, "2026-11-24", true,
+		dbtest.Score{Team: "Alpha", Points: 70}, dbtest.Score{Team: "Zulu", Points: 70}, dbtest.Score{Team: "Mid", Points: 60})
+	_, h := newServer(t, d)
+
+	b := body(t, get(t, h, "/rounds/2026-11-24"))
+	require.Equal(t, 2, strings.Count(b, ">Joint winner<"), "an unbroken tie is a shared win")
+	require.Contains(t, body(t, get(t, h, "/leaderboard")), "Alpha &amp; Zulu, 70")
+
+	require.NoError(t, d.SetTiebreak(t.Context(), dbsqlc.SetTiebreakParams{Date: "2026-11-24", TiebreakTeamID: sql.NullInt64{Int64: dbtest.Team(t, d, "Zulu"), Valid: true}}))
+	_, h = newServer(t, d)
+
+	b = body(t, get(t, h, "/rounds/2026-11-24"))
+	require.Equal(t, 1, strings.Count(b, ">Winner<"))
+	require.NotContains(t, b, "Joint winner")
+	require.Less(t, strings.Index(b, "Zulu"), strings.Index(b, "Alpha"), "the tie-break winner leads its tie")
+}
+
 func TestStatusAndValidation(t *testing.T) {
 	_, h := newServer(t, season(t))
 

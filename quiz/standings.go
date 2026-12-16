@@ -63,20 +63,16 @@ func Leaders(results []Result) []int64 {
 	return ids
 }
 
-// Winner is the night's one winner: the single eligible leader, or the
-// tie-break pick when it is one of several tied leaders. A tie nobody broke
-// and a night without eligible teams have no winner.
-func Winner(n Night) (int64, bool) {
+// Winners is the tie-break pick when it is one of several tied leaders,
+// else every eligible leader: a tie nobody broke is a shared win. A night
+// without eligible teams has none.
+func Winners(n Night) []int64 {
 	leaders := Leaders(n.Results)
-
-	switch {
-	case len(leaders) == 1:
-		return leaders[0], true
-	case len(leaders) > 1 && slices.Contains(leaders, n.Tiebreak):
-		return n.Tiebreak, true
-	default:
-		return 0, false
+	if len(leaders) > 1 && slices.Contains(leaders, n.Tiebreak) {
+		return []int64{n.Tiebreak}
 	}
+
+	return leaders
 }
 
 // Row is one team's season.
@@ -112,7 +108,7 @@ func Standings(nights []Night, byWins bool) []Row {
 
 	for _, n := range nights {
 		places := Places(n.Results)
-		winner, won := Winner(n)
+		winners := Winners(n)
 
 		for _, r := range n.Results {
 			row, ok := rows[r.TeamID]
@@ -128,7 +124,7 @@ func Standings(nights []Night, byWins bool) []Row {
 			row.Big = r.Big
 			row.Last = append(row.Last, places[r.TeamID])
 
-			if won && winner == r.TeamID {
+			if slices.Contains(winners, r.TeamID) {
 				row.Wins++
 			}
 		}

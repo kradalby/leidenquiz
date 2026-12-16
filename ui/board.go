@@ -16,7 +16,7 @@ type NightSummary struct {
 	Date       string
 	Quizmaster string
 	Teams      int
-	// Winner is empty when the night had none.
+	// Winner is empty when the night had none; joint winners share it.
 	Winner       string
 	WinnerTenths int64
 }

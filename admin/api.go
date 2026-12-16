@@ -22,13 +22,16 @@ var apiDocs string
 
 // Report is the API response and the admin form's preview.
 type Report struct {
-	Saved      bool           `json:"saved"`
-	Version    string         `json:"version"`
-	Rows       []quiz.Line    `json:"rows"`
-	Caps       []float64      `json:"caps"`
-	NewTeams   []string       `json:"new_teams"`
-	NewAliases []NewAlias     `json:"new_aliases"`
-	Errors     []quiz.Problem `json:"errors"`
+	Saved      bool        `json:"saved"`
+	Version    string      `json:"version"`
+	Rows       []quiz.Line `json:"rows"`
+	Caps       []float64   `json:"caps"`
+	NewTeams   []string    `json:"new_teams"`
+	NewAliases []NewAlias  `json:"new_aliases"`
+	// TiedFirst is the teams tied for first, so the uploader can ask who
+	// won; without a pick they share the win.
+	TiedFirst []string       `json:"tied_for_first"`
+	Errors    []quiz.Problem `json:"errors"`
 }
 
 // NewAlias is a spelling an upload teaches a team, as stored (its key).
@@ -51,7 +54,7 @@ var (
 // back (a dry run, or a Report with Errors), and errStale or errNotPlayed
 // when the upload is refused outright.
 func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string, u quiz.Upload, dry bool) (Report, error) {
-	rep := Report{NewTeams: []string{}, NewAliases: []NewAlias{}, Errors: []quiz.Problem{}}
+	rep := Report{NewTeams: []string{}, NewAliases: []NewAlias{}, TiedFirst: []string{}, Errors: []quiz.Problem{}}
 
 	n, err := q.GetNight(ctx, date)
 	exists := err == nil
@@ -126,10 +129,23 @@ func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string,
 		}
 	}
 
-	if problem, err := settleTiebreak(ctx, q, n, date, u.Tiebreak); err != nil {
+	tied, err := leaders(ctx, q, date)
+	if err != nil {
 		return rep, err
-	} else if problem != "" {
-		rep.Errors = []quiz.Problem{{Code: problem}}
+	}
+
+	if len(tied) > 1 {
+		for _, l := range lines {
+			if slices.Contains(tied, l.TeamID) {
+				rep.TiedFirst = append(rep.TiedFirst, l.Team)
+			}
+		}
+	}
+
+	if ok, err := settleTiebreak(ctx, q, n, date, tied, u.Tiebreak); err != nil {
+		return rep, err
+	} else if !ok {
+		rep.Errors = []quiz.Problem{{Code: "bad_tiebreak"}}
 
 		return rep, errDiscard
 	}
@@ -146,15 +162,9 @@ func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string,
 
 // settleTiebreak keeps the stored pick only while two or more teams tie for
 // first and it is one of them: a pick from an earlier tie must not decide a
-// later one. pick replaces it, and must be one of the tied. A problem code
-// means nothing may be saved: tiebreak_needed when a published night would
-// be left with an unbroken tie, so it would not be publishable.
-func settleTiebreak(ctx context.Context, q *dbsqlc.Queries, n dbsqlc.Night, date string, pick int64) (string, error) {
-	tied, err := leaders(ctx, q, date)
-	if err != nil {
-		return "", err
-	}
-
+// later one. pick replaces it, and must be one of the tied, else it is not
+// ok and nothing may be saved.
+func settleTiebreak(ctx context.Context, q *dbsqlc.Queries, n dbsqlc.Night, date string, tied []int64, pick int64) (bool, error) {
 	tie := len(tied) > 1
 
 	tb := n.TiebreakTeamID
@@ -164,17 +174,13 @@ func settleTiebreak(ctx context.Context, q *dbsqlc.Queries, n dbsqlc.Night, date
 
 	if pick != 0 {
 		if !tie || !slices.Contains(tied, pick) {
-			return "bad_tiebreak", nil
+			return false, nil
 		}
 
 		tb = sql.NullInt64{Int64: pick, Valid: true}
 	}
 
-	if n.Released != 0 && tie && !tb.Valid {
-		return "tiebreak_needed", nil
-	}
-
-	return "", q.SetTiebreak(ctx, dbsqlc.SetTiebreakParams{Date: date, TiebreakTeamID: tb})
+	return true, q.SetTiebreak(ctx, dbsqlc.SetTiebreakParams{Date: date, TiebreakTeamID: tb})
 }
 
 // replaceResults stores lines as the night's results, creating new teams and

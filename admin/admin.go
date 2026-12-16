@@ -898,9 +898,14 @@ func (a *Admin) savePlayed(w http.ResponseWriter, r *http.Request) {
 
 func (a *Admin) saveTiebreak(w http.ResponseWriter, r *http.Request) {
 	a.change(w, r, func(ctx context.Context, q *dbsqlc.Queries, date string) error {
+		// No pick is a shared win.
+		if r.PostForm.Get("team") == "" {
+			return q.SetTiebreak(ctx, dbsqlc.SetTiebreakParams{Date: date})
+		}
+
 		id, err := strconv.ParseInt(r.PostForm.Get("team"), 10, 64)
 		if err != nil {
-			return inputError("Pick the winner.")
+			return inputError("Pick one of the teams tied for first.")
 		}
 
 		tied, err := leaders(ctx, q, date)
@@ -987,15 +992,6 @@ func (a *Admin) publishable(ctx context.Context, q *dbsqlc.Queries, r *http.Requ
 
 	if teams == 0 && !db.MusicComplete(tracks) {
 		return inputError("There is nothing to publish yet: no scores and no complete music round (ten songs, each with a title and an artist).")
-	}
-
-	tied, err := leaders(ctx, q, date)
-	if err != nil {
-		return err
-	}
-
-	if len(tied) > 1 && !slices.Contains(tied, n.TiebreakTeamID.Int64) {
-		return inputError("Teams are tied for first. Pick the winner before you publish.")
 	}
 
 	return nil
@@ -1289,8 +1285,6 @@ func problemText(p quiz.Problem) string {
 		}
 
 		return fmt.Sprintf("A score is 0 to %d per round, with at most one decimal.", quiz.MaxPoints)
-	case "tiebreak_needed":
-		return "This published night would have a tie for first with no winner. Unpublish it first."
 	}
 
 	return p.Code

@@ -343,22 +343,23 @@ func TestNightPageIDsAreUnique(t *testing.T) {
 	}
 }
 
-func TestTieNeedsAWinner(t *testing.T) {
+func TestTiePick(t *testing.T) {
 	f := newAdmin(t)
 	dbtest.Night(t, f.db, "2026-11-24", false,
 		dbtest.Score{Team: "A", Points: 70}, dbtest.Score{Team: "B", Points: 70}, dbtest.Score{Team: "C", Points: 60})
-
-	publish := url.Values{"released": {"1"}}
-	w := f.post(t, "/admin/nights/2026-11-24/publish", "publish", publish)
-	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
-	require.Contains(t, w.Body.String(), "Pick the winner before you publish.")
 
 	c := strconv.FormatInt(dbtest.Team(t, f.db, "C"), 10)
 	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, "/admin/nights/2026-11-24/tiebreak", "tiebreak", url.Values{"team": {c}}).Code, "not one of the tied")
 
 	b := dbtest.Team(t, f.db, "B")
 	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/tiebreak", "tiebreak", url.Values{"team": {strconv.FormatInt(b, 10)}}).Code)
-	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/publish", "publish", publish).Code)
+	require.Equal(t, b, f.night(t, "2026-11-24").TiebreakTeamID.Int64)
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/tiebreak", "tiebreak", url.Values{"team": {""}}).Code)
+	require.False(t, f.night(t, "2026-11-24").TiebreakTeamID.Valid, "no pick: a shared win")
+
+	// An unbroken tie publishes as a shared win.
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/publish", "publish", url.Values{"released": {"1"}}).Code)
 
 	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/publish", "publish", url.Values{"released": {"0"}}).Code)
 	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/delete-results", "delete-results", url.Values{"confirm": {"1"}}).Code)

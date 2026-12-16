@@ -76,11 +76,22 @@ func results(rs []Placed, rounds int) elem.Node {
 		return elem.P(attrs.Props{attrs.Class: "m-0 text-lg text-body"}, elem.Text("No scores for this quiz."))
 	}
 
+	badge, winners := "Winner", 0
+	for _, r := range rs {
+		if r.Winner {
+			winners++
+		}
+	}
+
+	if winners > 1 {
+		badge = "Joint winner"
+	}
+
 	rows := make([]elem.Node, 0, len(rs))
 	for _, r := range rs {
 		name := []elem.Node{elem.Text(r.Name)}
 		if r.Winner {
-			name = append(name, elem.Span(attrs.Props{attrs.Class: "ml-2 rounded-full bg-red px-2 py-0.5 text-xs font-semibold text-white"}, elem.Text("Winner")))
+			name = append(name, elem.Span(attrs.Props{attrs.Class: "ml-2 rounded-full bg-red px-2 py-0.5 text-xs font-semibold text-white"}, elem.Text(badge)))
 		}
 
 		if r.Big {

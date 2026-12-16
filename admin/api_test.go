@@ -224,13 +224,14 @@ func TestAPIPublishedTiebreak(t *testing.T) {
 	require.False(t, n.TiebreakTeamID.Valid, "A no longer ties")
 	require.Equal(t, int64(1), n.Released)
 
+	// An unbroken tie is a shared win, published or not.
 	tie := team{"version": rep.Version, "teams": []team{known("A", 7), known("B", 7)}}
 	w, rep2 := f.put(t, "2026-11-24", "", tie)
-	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
-	require.Equal(t, "tiebreak_needed", rep2.Errors[0].Code)
-	require.Equal(t, int64(3), count(t, f, "2026-11-24"), "rolled back")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, []string{"A", "B"}, rep2.TiedFirst)
+	require.False(t, f.night(t, "2026-11-24").TiebreakTeamID.Valid)
 
-	tie["tiebreak_team_id"] = b
+	tie["version"], tie["tiebreak_team_id"] = rep2.Version, b
 	w, _ = f.put(t, "2026-11-24", "", tie)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Equal(t, b, f.night(t, "2026-11-24").TiebreakTeamID.Int64)
@@ -427,11 +428,11 @@ func TestAPITiebreak(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.False(t, f.night(t, "2026-11-24").TiebreakTeamID.Valid)
 
-	// A now ties C: nobody decided that tie.
+	// A now ties C: nobody decided that tie, so they share it.
 	tie := team{"teams": []team{known("A", 8), known("B", 7), known("C", 8)}}
-	w, rep := f.put(t, "2026-11-24", "", tie)
-	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
-	require.Equal(t, "tiebreak_needed", rep.Errors[0].Code)
+	w, rep := f.put(t, "2026-11-24", "?dry_run=1", tie)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, []string{"A", "C"}, rep.TiedFirst, "the dry run names the tie")
 
 	tie["tiebreak_team_id"] = dbtest.Team(t, f.db, "B")
 	w, rep = f.put(t, "2026-11-24", "", tie)

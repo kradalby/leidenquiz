@@ -21,50 +21,56 @@ func TestPlaces(t *testing.T) {
 	require.Equal(t, map[int64]int{1: 1, 2: 2, 3: 2, 4: 4}, got)
 }
 
-func TestWinner(t *testing.T) {
+func TestWinners(t *testing.T) {
 	tests := []struct {
-		name   string
-		night  Night
-		want   int64
-		wantOK bool
+		name  string
+		night Night
+		want  []int64
 	}{
 		{
 			name: "single leader",
 			night: Night{Results: []Result{
 				res("d", 1, "A", 70, false), res("d", 2, "B", 60, false),
 			}},
-			want: 1, wantOK: true,
+			want: []int64{1},
 		},
 		{
 			name: "7+ team on top does not win",
 			night: Night{Results: []Result{
 				res("d", 1, "Big", 75, true), res("d", 2, "B", 60, false),
 			}},
-			want: 2, wantOK: true,
+			want: []int64{2},
 		},
 		{
 			name: "tie broken by admin",
 			night: Night{Tiebreak: 2, Results: []Result{
 				res("d", 1, "A", 70, false), res("d", 2, "B", 70, false),
 			}},
-			want: 2, wantOK: true,
+			want: []int64{2},
+		},
+		{
+			name: "unbroken tie is a shared win",
+			night: Night{Results: []Result{
+				res("d", 1, "A", 70, false), res("d", 2, "B", 70, false), res("d", 3, "C", 50, false),
+			}},
+			want: []int64{1, 2},
 		},
 		{
 			name: "tie-break outside the tied set is ignored",
 			night: Night{Tiebreak: 3, Results: []Result{
 				res("d", 1, "A", 70, false), res("d", 2, "B", 70, false), res("d", 3, "C", 50, false),
 			}},
+			want: []int64{1, 2},
 		},
 		{
 			name:  "no eligible team",
 			night: Night{Results: []Result{res("d", 1, "Big", 70, true)}},
+			want:  []int64{},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok := Winner(tt.night)
-			require.Equal(t, tt.wantOK, ok)
-			require.Equal(t, tt.want, got)
+			require.Equal(t, tt.want, Winners(tt.night))
 		})
 	}
 }
@@ -100,6 +106,7 @@ func TestStandingsWinsTiesNeedEqualPoints(t *testing.T) {
 		{Date: "2026-01-06", Results: []Result{res("2026-01-06", 1, "B", 60, false), res("2026-01-06", 2, "A", 60, false)}},
 	}, true)
 	require.Equal(t, []int{1, 1}, []int{rows[0].Rank, rows[1].Rank})
+	require.Equal(t, []int{1, 1}, []int{rows[0].Wins, rows[1].Wins}, "an unbroken tie is a win each")
 	require.Equal(t, "A", rows[0].Name, "same wins and points: name order")
 }
 

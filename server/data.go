@@ -147,13 +147,18 @@ func summaries(ctx context.Context, q *dbsqlc.Queries, season int, nights []quiz
 
 		sum := ui.NightSummary{Date: n.Date, Quizmaster: n.Quizmaster.String, Teams: len(night.Results)}
 
-		if id, won := quiz.Winner(night); won {
-			for _, r := range night.Results {
-				if r.TeamID == id {
-					sum.Winner, sum.WinnerTenths = r.Team, r.Tenths
-				}
+		winners := quiz.Winners(night)
+
+		var names []string
+
+		for _, r := range night.Results {
+			if slices.Contains(winners, r.TeamID) {
+				names, sum.WinnerTenths = append(names, r.Team), r.Tenths
 			}
 		}
+
+		slices.SortFunc(names, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+		sum.Winner = strings.Join(names, " & ")
 
 		out = append(out, sum)
 	}
@@ -264,7 +269,7 @@ func roundData(ctx context.Context, q *dbsqlc.Queries, date string) (ui.Round, e
 	if len(nights) == 1 {
 		night := nights[0]
 		places := quiz.Places(night.Results)
-		winner, won := quiz.Winner(night)
+		winners := quiz.Winners(night)
 
 		var caps []int64
 		if n.RoundCaps.Valid {
@@ -287,7 +292,7 @@ func roundData(ctx context.Context, q *dbsqlc.Queries, date string) (ui.Round, e
 
 		for _, r := range night.Results {
 			p := ui.Placed{
-				Place: places[r.TeamID], Name: r.Team, Tenths: r.Tenths, Big: r.Big, Winner: won && r.TeamID == winner,
+				Place: places[r.TeamID], Name: r.Team, Tenths: r.Tenths, Big: r.Big, Winner: slices.Contains(winners, r.TeamID),
 				Rounds: r.Rounds, Perfect: map[int]bool{},
 			}
 
@@ -298,8 +303,17 @@ func roundData(ctx context.Context, q *dbsqlc.Queries, date string) (ui.Round, e
 			rd.Results = append(rd.Results, p)
 		}
 
+		// The tie-break winner leads the teams it tied with.
+		first := func(p ui.Placed) int {
+			if p.Winner {
+				return 0
+			}
+
+			return 1
+		}
+
 		slices.SortFunc(rd.Results, func(a, b ui.Placed) int {
-			return cmp.Or(cmp.Compare(a.Place, b.Place), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
+			return cmp.Or(cmp.Compare(a.Place, b.Place), cmp.Compare(first(a), first(b)), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
 		})
 	}
 
