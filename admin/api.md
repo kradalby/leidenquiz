@@ -50,7 +50,7 @@ nothing happens.
 
 The qlimaster file as-is, plus an optional `match` on each team, plus
 `version` from the dry run (it replaces the file's own numeric `version`)
-and, when asked for, `tiebreak_team_id`:
+and, optionally, `tiebreak_team_id`:
 
 ```json
 {
@@ -77,14 +77,14 @@ and, when asked for, `tiebreak_team_id`:
       }
     },
     {
-      "name": "Top 9 or nothing",
+      "name": "Quiztina Aguilera",
       "scores": { "1": 7 },
       "match": { "team_id": 14, "remember": true }
     },
     {
-      "name": "Brand New Team",
+      "name": "brand new team",
       "scores": { "1": 4 },
-      "match": { "new": true }
+      "match": { "new": true, "name": "Brand New Team" }
     },
     { "name": "Old Sheet Team", "total": 54.5 }
   ]
@@ -96,8 +96,18 @@ Exactly one JSON document: anything after it is 400 `bad_json`.
 Name resolution for each team, in order:
 
 1. `match.team_id` → that team. `remember: true` also adds the spelling as
-   an alias. Aliases are a high bar (see "Matching policy").
-2. `match.new` → a new team with this display name.
+   an alias. Aliases are a high bar (see "Matching policy"). `match.name`
+   is ignored here: rename an existing team in the admin.
+2. `match.new` → a new team. `match.name` is its display name, with the
+   name rules below; without it the display name is the name as sent.
+   Capitalization: prefer a capitalized spelling of the same name from the
+   file or the known teams. Else keep the name as sent when it has any
+   capitals, odd ones included ("QuizzLers" stays); only an all-lowercase
+   or ALL-CAPS name gets title case ("geen idee" → "Geen Idee"). Never
+   change the spelling. The name as sent
+   becomes an alias only with `remember: true`, under the matching policy's
+   bar; a typo never does. Unremembered, it may be a spelling another team
+   answers to.
 3. The name key equals a team's name key or an alias → that team. The key
    is the name with whitespace runs collapsed to one space and trimmed,
    then Unicode NFC and case-folded: "dark horse" finds "Dark Horse" with
@@ -109,8 +119,8 @@ Other rules:
 - At most 200 teams. A name is at most 200 characters, with no control
   characters.
 - `scores` keys are round numbers from `"1"` to `"30"`, written plainly
-  (`"03"` is refused). A missing key or `null` means unrecorded. An explicit
-  `0` means zero. At most one decimal; 0 to 1000. A row whose scores are all
+  (`"03"` is refused). A missing key or `null` means unrecorded: leave a
+  blank cell's key out. An explicit `0` means zero: keep it. At most one decimal; 0 to 1000. A row whose scores are all
   `null` has no scores. A score that is not a number (`"9"`), or `scores`
   that is not an object, is `bad_score` on its row.
 - `total` is allowed only without `scores` (totals-only archive rows), at
@@ -120,24 +130,33 @@ Other rules:
   raised to the highest round key any team has.
 - `config.rounds` is 0 to 30. A cap (`max_points`, `round_max_points`) is
   at most 1000 with at most one decimal; 0 or less means unset.
-  `round_max_points` keys follow the `scores` key rule.
+  `round_max_points` keys follow the `scores` key rule. A cap past the
+  night's round count is `bad_config` with that `round`: set
+  `config.rounds` to extend the count, e.g. to 8 when round 8 (say, the
+  music round) is blank for every team but has a cap.
 - `players` is optional, a whole number from 1 to 100, as a number or a
   string. More than 6 marks a big team. qlimaster may hold free text such as
   `"alice, bob"`: send the count when it is clear, else leave `players` out.
+  qlimaster's `""` means no headcount and is accepted as is.
+  From a spreadsheet, send it only when the column is clearly a headcount
+  (small whole numbers, typically 1 to 8); a column of larger numbers is
+  points under another name.
 - Two rows that resolve to the same team → `duplicate_team`. So does a new
   team or a remembered spelling whose key another team or row already
   claims. Two rows may share a spelling when they pick different teams.
 - A future or cancelled date → `not_played`. An unknown past date creates
   the night.
-- Tie-break: a stored pick stays only while two or more teams tie for first
-  and it is one of them. `tiebreak_team_id` picks the winner and must be one
-  of the teams tied for first, else `bad_tiebreak`. On a published night a
-  tie for first with no pick → `tiebreak_needed`: ask the user who won and
-  send `tiebreak_team_id`. Only when the winner is a new team, which has no
-  id until saved, does it take two uploads: ask the user to unpublish the
-  night, upload, then upload again with that row's `match.team_id` and
-  `tiebreak_team_id` set to the new id from the response, and ask the user
-  to publish.
+- An upload replaces the whole night. To upload a night again, rows for
+  teams the first upload created must use their `match.team_id` or their
+  name as now stored: `match.new` again is `duplicate_team`.
+- Ties: teams tied for first with no pick share the win. The response's
+  `tied_for_first` names them. When it is not empty and the source might
+  say who won, ask the user once; else, or if they do not know, upload
+  with no pick. `tiebreak_team_id` makes that team the sole winner and must
+  be one of the tied, else `bad_tiebreak`. A stored pick stays only while it
+  is one of the tied. A new team has no id until saved: to pick it, upload,
+  then upload again with that row's `match.team_id` and `tiebreak_team_id`
+  set to its new id.
 
 ## Matching policy
 
@@ -146,10 +165,13 @@ Other rules:
   needs no `match` at all (rule 3). The agent does this on its own and does
   not ask. `raw_name` keeps what was written.
 - **An alias is only for a team that plays under a different name on
-  purpose** ("Top 9 or nothing" → "Top 10 or nothing"). The agent sets
+  purpose** ("Quiztina Aguilera" → "Quizteama Aguilera"). The agent sets
   `remember: true` only when it is confident, and lists it in the summary
-  table. If unsure whether it is the same team, it asks.
-- **New team** only when nothing in the list is a plausible match.
+  table. If unsure whether it is the same team, it asks. Two names that
+  ever played the same night are two teams, however alike.
+- **New team** only when nothing in the list is a plausible match. A merged
+  or reworded name (two teams playing together, a different phrase) is a
+  new team, unless it is clearly the same team renamed.
 
 ## Round caps
 
@@ -159,8 +181,9 @@ perfect round (11/10 counts). Send caps in `config`, without asking:
 1. qlimaster file → its `config` as-is.
 2. Spreadsheet that states a max per round → that max, as
    `round_max_points` (`{"3": 12}`) or `max_points`.
-3. Otherwise → 10, raised to the highest score any team got in that round
-   (an 11 means the round was out of 11, a 10.5 out of 10.5).
+3. Otherwise → per round, 10 or the highest score any team got in that
+   round, whichever is higher (an 11 means the round was out of 11, a 10.5
+   out of 10.5). Send each raised round in `round_max_points`.
 
 Per round the server takes `round_max_points[r]`, else `max_points`, else
 `questions_per_round`, else 10. Without `config` the night keeps its stored
@@ -176,7 +199,7 @@ Dry run and real upload answer the same shape:
   "version": "k3j9…",
   "rows": [
     {
-      "name": "geen idee",
+      "name": "Geen Idee",
       "team_id": 3,
       "team": "Geen Idee",
       "how": "name",
@@ -189,13 +212,15 @@ Dry run and real upload answer the same shape:
   ],
   "caps": [15, 15, 15, 15, 15, 15, 15, 10.5],
   "new_teams": ["Brand New Team"],
-  "new_aliases": [{ "spelling": "top 9 or nothing", "team_id": 14 }],
-  "errors": [{ "row": 4, "code": "unmatched_name", "name": "Top 9 or nothng" }]
+  "new_aliases": [{ "spelling": "quiztina aguilera", "team_id": 14 }],
+  "tied_for_first": [],
+  "errors": [{ "row": 4, "code": "unmatched_name", "name": "Quiztina Agulera" }]
 }
 ```
 
-`how` is `name`, `alias`, `match` or `new`. A new team's `team_id` is 0 in a
-dry run and its new id once saved. `rounds` is the stored score per round,
+`name` is the spelling as sent, `team` the team's display name. `how` is
+`name`, `alias`, `match` or `new`. A new team's `team_id` is 0 in a dry run
+and its new id once saved; so is a `new_aliases` entry for a new team. `rounds` is the stored score per round,
 `null` for an unrecorded round; the whole field is `null` on a totals-only
 row. Lists are `[]` when empty, never `null`.
 `row` in an error is 1-based; 0 means the whole upload.
@@ -222,10 +247,9 @@ row. Lists are `[]` when empty, never `null`.
 | 422  | `no_scores`         | A row has neither `scores` nor `total`.                                                    |
 | 422  | `total_with_scores` | A row has both.                                                                            |
 | 422  | `bad_score`         | Out of range, more than one decimal, or a bad round key.                                   |
-| 422  | `bad_config`        | Rounds or a cap out of range, or a bad `round_max_points` key.                             |
+| 422  | `bad_config`        | Rounds or a cap out of range, or a bad or past-the-last-round `round_max_points` key.      |
 | 422  | `bad_players`       | `players` is not a whole number from 1 to 100.                                             |
 | 422  | `bad_tiebreak`      | `tiebreak_team_id` is not one of the teams tied for first.                                 |
-| 422  | `tiebreak_needed`   | Published night, tie for first: send `tiebreak_team_id`.                                   |
 
 On any 4xx nothing is saved. A 500 is plain text: report it to the user.
 
