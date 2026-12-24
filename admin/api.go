@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,8 +31,14 @@ type Report struct {
 	NewAliases []NewAlias  `json:"new_aliases"`
 	// TiedFirst is the teams tied for first, so the uploader can ask who
 	// won; without a pick they share the win.
-	TiedFirst []string       `json:"tied_for_first"`
-	Errors    []quiz.Problem `json:"errors"`
+	TiedFirst []string `json:"tied_for_first"`
+	// Tiebreak is the pick the night ends up with, kept or sent; 0 is none.
+	Tiebreak int64 `json:"tiebreak_team_id"`
+	// Released is a published night: a real upload is public at once.
+	Released bool `json:"released"`
+	// Replaces is how many stored results the upload takes the place of.
+	Replaces int64          `json:"replaces"`
+	Errors   []quiz.Problem `json:"errors"`
 }
 
 // NewAlias is a spelling an upload teaches a team, as stored (its key).
@@ -43,6 +50,7 @@ type NewAlias struct {
 var (
 	errStale     = errors.New("stale")
 	errNotPlayed = errors.New("not_played")
+	errDryRun    = errors.New("the query is not one dry_run")
 	errTrailing  = errors.New("data after the JSON document")
 	// errDiscard rolls back a dry run or a refused upload; the Report
 	// still says what would have happened.
@@ -65,6 +73,11 @@ func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string,
 
 	if date > quiz.Today(a.now()) || exists && n.Cancelled != 0 {
 		return rep, errNotPlayed
+	}
+
+	rep.Released = n.Released != 0
+	if rep.Replaces, err = q.CountResults(ctx, date); err != nil {
+		return rep, err
 	}
 
 	// The one version covers a night without a row too: a dry run of a new
@@ -109,6 +122,11 @@ func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string,
 		return rep, err
 	}
 
+	before, err := leaders(ctx, q, date)
+	if err != nil {
+		return rep, err
+	}
+
 	if err := replaceResults(ctx, q, date, lines); err != nil {
 		return rep, err
 	}
@@ -138,12 +156,16 @@ func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string,
 		}
 	}
 
-	if ok, err := settleTiebreak(ctx, q, n, date, tied, u.Tiebreak); err != nil {
-		return rep, err
-	} else if !ok {
+	tb, ok := settleTiebreak(n.TiebreakTeamID, before, tied, u.Tiebreak)
+	if !ok {
 		rep.Errors = []quiz.Problem{{Code: "bad_tiebreak"}}
 
 		return rep, errDiscard
+	}
+
+	rep.Tiebreak = tb.Int64
+	if err := q.SetTiebreak(ctx, dbsqlc.SetTiebreakParams{Date: date, TiebreakTeamID: tb}); err != nil {
+		return rep, err
 	}
 
 	if dry {
@@ -169,27 +191,23 @@ func newAliases(lines []quiz.Line) []NewAlias {
 	return out
 }
 
-// settleTiebreak keeps the stored pick only while two or more teams tie for
-// first and it is one of them: a pick from an earlier tie must not decide a
-// later one. pick replaces it, and must be one of the tied, else it is not
-// ok and nothing may be saved.
-func settleTiebreak(ctx context.Context, q *dbsqlc.Queries, n dbsqlc.Night, date string, tied []int64, pick int64) (bool, error) {
+// settleTiebreak is the pick for the teams now tied for first. The stored one
+// stays only while the same teams tie as before the upload: it answered that
+// tie, not one with another team in it. pick replaces it, and must be one of
+// the tied, else it is not ok and nothing may be saved.
+func settleTiebreak(stored sql.NullInt64, before, tied []int64, pick int64) (sql.NullInt64, bool) {
 	tie := len(tied) > 1
 
-	tb := n.TiebreakTeamID
-	if !tie || !slices.Contains(tied, tb.Int64) {
-		tb = sql.NullInt64{}
-	}
-
 	if pick != 0 {
-		if !tie || !slices.Contains(tied, pick) {
-			return false, nil
-		}
-
-		tb = sql.NullInt64{Int64: pick, Valid: true}
+		return sql.NullInt64{Int64: pick, Valid: true}, tie && slices.Contains(tied, pick)
 	}
 
-	return true, q.SetTiebreak(ctx, dbsqlc.SetTiebreakParams{Date: date, TiebreakTeamID: tb})
+	// Leaders come in name order, which a rename changes; ids do not.
+	if !tie || !slices.Contains(tied, stored.Int64) || !slices.Equal(slices.Sorted(slices.Values(before)), slices.Sorted(slices.Values(tied))) {
+		return sql.NullInt64{}, true
+	}
+
+	return stored, true
 }
 
 // replaceResults stores lines as the night's results, creating new teams and
@@ -472,6 +490,27 @@ func nullInt(n sql.NullInt64) *int64 {
 	return &n.Int64
 }
 
+// dryRun reads the upload's query. An empty one is a real upload; any other
+// must be exactly one dry_run, so a mangled or misspelt dry run never saves.
+// URL.Query would drop the malformed parts unseen.
+func dryRun(raw string) (bool, error) {
+	query, err := url.ParseQuery(raw)
+	if err != nil {
+		return false, err
+	}
+
+	if len(query) == 0 {
+		return false, nil
+	}
+
+	v := query["dry_run"]
+	if len(query) != 1 || len(v) != 1 {
+		return false, errDryRun
+	}
+
+	return strconv.ParseBool(v[0])
+}
+
 // maxUpload bounds an upload body: MaxTeams rows of long names and 30
 // rounds fit well inside it.
 const maxUpload = 1 << 20
@@ -489,15 +528,11 @@ func (a *Admin) putResults(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Absent is a real upload; anything present must say which, so a
-	// misspelt dry run never saves.
-	var dry bool
-	if query := r.URL.Query(); query.Has("dry_run") {
-		if dry, err = strconv.ParseBool(query.Get("dry_run")); err != nil {
-			apiError(w, http.StatusBadRequest, "bad_dry_run")
+	dry, err := dryRun(r.URL.RawQuery)
+	if err != nil {
+		apiError(w, http.StatusBadRequest, "bad_dry_run")
 
-			return
-		}
+		return
 	}
 
 	// qlimaster files carry a numeric file-format "version": only a string

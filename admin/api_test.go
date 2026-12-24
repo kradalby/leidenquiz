@@ -287,7 +287,10 @@ func TestAPIDryRunValues(t *testing.T) {
 	f := newAdmin(t)
 	body := team{"teams": []team{newTeam("A", 5)}}
 
-	for _, q := range []string{"?dry_run=yes", "?dry_run=", "?dry_run=2"} {
+	for _, q := range []string{
+		"?dry_run=yes", "?dry_run=", "?dry_run=2",
+		"?dry_run=1;", "?dry_run=%zz", "?dry_run=0&dry_run=1", "?dryrun=1", "?dry_run=0&x=1",
+	} {
 		w, _ := f.put(t, "2026-11-24", q, body)
 		require.Equal(t, http.StatusBadRequest, w.Code, q)
 		require.JSONEq(t, `{"error":"bad_dry_run"}`, w.Body.String(), q)
@@ -467,4 +470,37 @@ func TestAPITiebreak(t *testing.T) {
 	w, _ = f.put(t, "2026-11-24", "", tie)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Equal(t, c, f.night(t, "2026-11-24").TiebreakTeamID.Int64)
+}
+
+// A pick answers one tie: another team in it makes it a new one.
+func TestAPITiebreakNewTie(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", true,
+		dbtest.Score{Team: "A", Points: 7}, dbtest.Score{Team: "B", Points: 7}, dbtest.Score{Team: "C", Points: 5})
+	a := dbtest.Team(t, f.db, "A")
+	require.NoError(t, f.db.SetTiebreak(t.Context(), dbsqlc.SetTiebreakParams{Date: "2026-11-24", TiebreakTeamID: sql.NullInt64{Int64: a, Valid: true}}))
+
+	w, rep := f.put(t, "2026-11-24", "", team{"teams": []team{known("A", 8), known("B", 8), known("C", 5)}})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, a, rep.Tiebreak, "A and B still tie")
+	require.Equal(t, a, f.night(t, "2026-11-24").TiebreakTeamID.Int64)
+
+	w, rep = f.put(t, "2026-11-24", "", team{"teams": []team{known("A", 8), known("B", 7), known("C", 8)}})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, []string{"A", "C"}, rep.TiedFirst)
+	require.Zero(t, rep.Tiebreak)
+	require.False(t, f.night(t, "2026-11-24").TiebreakTeamID.Valid)
+}
+
+func TestAPIReportsLiveNight(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", true, dbtest.Score{Team: "A", Points: 7}, dbtest.Score{Team: "B", Points: 6})
+
+	_, rep := f.put(t, "2026-11-24", "?dry_run=1", team{"teams": []team{known("A", 5)}})
+	require.True(t, rep.Released)
+	require.Equal(t, int64(2), rep.Replaces)
+
+	_, rep = f.put(t, "2026-11-17", "?dry_run=1", team{"teams": []team{known("A", 5)}})
+	require.False(t, rep.Released)
+	require.Zero(t, rep.Replaces)
 }
