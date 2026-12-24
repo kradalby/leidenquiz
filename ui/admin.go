@@ -88,6 +88,9 @@ type AdminScores struct {
 	Teams     []TeamChoice
 	// Spellings are the stored aliases, suggested beside team names.
 	Spellings []string
+	// Flash and Problem answer the last Show or Save, on the sheet, which is
+	// where the browser lands.
+	Flash, Problem string
 }
 
 // ScoreRow is one team's line in the scores editor.
@@ -105,8 +108,8 @@ const inputClass = "min-h-11 w-full min-w-0 rounded-lg border-[1.5px] border-mut
 
 const textareaClass = inputClass + " py-2"
 
-// AdminPage wraps an admin body: no analytics, never indexed.
-func AdminPage(site Site, title, flash, problem string, body ...elem.Node) *elem.Element {
+// messages is a page's or a form's answer to the last action.
+func messages(flash, problem string) []elem.Node {
 	notes := []elem.Node{}
 	if flash != "" {
 		notes = append(notes, elem.P(attrs.Props{attrs.Role: "status", attrs.Class: "m-0 rounded-xl bg-mist px-4 py-3"}, elem.Text(flash)))
@@ -115,6 +118,13 @@ func AdminPage(site Site, title, flash, problem string, body ...elem.Node) *elem
 	if problem != "" {
 		notes = append(notes, elem.P(attrs.Props{attrs.Role: "alert", attrs.Class: "m-0 rounded-xl bg-pink px-4 py-3 text-ink"}, elem.Text(problem)))
 	}
+
+	return notes
+}
+
+// AdminPage wraps an admin body: no analytics, never indexed.
+func AdminPage(site Site, title, flash, problem string, body ...elem.Node) *elem.Element {
+	notes := messages(flash, problem)
 
 	return elem.Html(attrs.Props{attrs.Lang: "en"},
 		elem.Head(nil,
@@ -551,14 +561,16 @@ func scoresForm(base string, s AdminScores) elem.Node {
 	// #scores: a redraw, by Show or by Enter in a cell, lands back on the
 	// sheet instead of the top of the page.
 	return form(base+"/scores#scores", "scores",
-		elem.Div(attrs.Props{attrs.ID: "scores", attrs.Class: "flex flex-wrap items-end gap-3"},
-			field("Rounds", "show-rounds", strconv.Itoa(len(s.Caps)),
-				attrs.Props{attrs.Type: "number", attrs.Min: strconv.Itoa(s.MinRounds), attrs.Max: strconv.Itoa(quiz.MaxRounds)}),
-			field("Rows", "show-rows", strconv.Itoa(shown),
-				attrs.Props{attrs.Type: "number", attrs.Min: strconv.Itoa(len(s.Rows)), attrs.Max: strconv.Itoa(quiz.MaxTeams)}),
-			elem.Button(attrs.Props{attrs.Type: "submit", attrs.Name: "show", attrs.Value: "1", attrs.Class: "min-h-11 rounded-full border-[1.5px] border-ink px-6 font-semibold"},
-				elem.Text("Show")),
-		),
+		elem.Div(attrs.Props{attrs.ID: "scores", attrs.Class: "flex flex-col gap-4"}, append(messages(s.Flash, s.Problem),
+			elem.Div(attrs.Props{attrs.Class: "flex flex-wrap items-end gap-3"},
+				field("Rounds", "show-rounds", strconv.Itoa(len(s.Caps)),
+					attrs.Props{attrs.Type: "number", attrs.Min: strconv.Itoa(s.MinRounds), attrs.Max: strconv.Itoa(quiz.MaxRounds)}),
+				field("Rows", "show-rows", strconv.Itoa(shown),
+					attrs.Props{attrs.Type: "number", attrs.Min: strconv.Itoa(len(s.Rows)), attrs.Max: strconv.Itoa(quiz.MaxTeams)}),
+				elem.Button(attrs.Props{attrs.Type: "submit", attrs.Name: "show", attrs.Value: "1", attrs.Class: "min-h-11 rounded-full border-[1.5px] border-ink px-6 font-semibold"},
+					elem.Text("Show")),
+			),
+		)...),
 		note("Show changes the rounds and rows on the sheet and keeps what is typed; only Save scores saves. "+
 			"Saving replaces the night's scores, checked like an upload. Pick a team when a name is new or spelt differently. "+
 			"Clear a name to remove that team. Give round scores or a total, not both. "+

@@ -6,6 +6,7 @@
 package admin
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -1194,7 +1195,7 @@ func (a *Admin) saveScores(w http.ResponseWriter, r *http.Request) {
 		a.scoresAgain(w, r, date, http.StatusUnprocessableEntity, string(bad), nil, false)
 	case errors.Is(err, errStale):
 		a.scoresAgain(w, r, date, http.StatusUnprocessableEntity,
-			"Something changed elsewhere since this page was opened: scores, teams or any night. Check the sheet and save again.", nil, true)
+			"Not saved: something changed elsewhere since this page was opened. Compare the sheet with what is stored now; saving again replaces it.", nil, true)
 	case errors.Is(err, errNotPlayed):
 		a.scoresAgain(w, r, date, http.StatusUnprocessableEntity, "A night gets scores on its date or later, and a cancelled night none.", nil, false)
 	case errors.Is(err, errDiscard):
@@ -1204,14 +1205,17 @@ func (a *Admin) saveScores(w http.ResponseWriter, r *http.Request) {
 	default:
 		a.audit(r, "scores")
 		a.changed()
-		htmx.Redirect(w, r, "/admin/nights/"+date+"?saved=1")
+		// A browser carries the form's #scores over the redirect, past the
+		// "Saved." at the top, unless the target has its own fragment.
+		htmx.Redirect(w, r, "/admin/nights/"+date+"?saved=1#top")
 	}
 }
 
 // scoresAgain shows the page again with the sheet as typed, each problem
 // beside its row and the rest in msg: a flash on 200, else the problem.
 // fresh takes the current version, so the next save is checked against
-// what is stored now instead of being stale for good.
+// what is stored now instead of being stale for good; what that save would
+// replace is shown, since nobody has seen it yet.
 func (a *Admin) scoresAgain(w http.ResponseWriter, r *http.Request, date string, status int, msg string, problems []quiz.Problem, fresh bool) {
 	v, err := a.nightView(r, date)
 	if err != nil {
@@ -1220,12 +1224,31 @@ func (a *Admin) scoresAgain(w http.ResponseWriter, r *http.Request, date string,
 		return
 	}
 
-	current := v.Scores.Version
+	stored := v.Scores
 
 	typed(&v, r)
 
+	notes := []string{msg}
+
 	if fresh {
-		v.Scores.Version = current
+		v.Scores.Version = stored.Version
+
+		var known []quiz.KnownTeam
+
+		ctx := r.Context()
+
+		err := a.db.Read(ctx, func(q *dbsqlc.Queries) (err error) {
+			known, err = knownTeams(ctx, q)
+
+			return err
+		})
+		if err != nil {
+			a.fail(w, r, err)
+
+			return
+		}
+
+		notes = append(notes, compareStored(stored, &v.Scores, known)...)
 	}
 
 	// Problems count rows from 1 and skip the nameless ones, as parseScores does.
@@ -1236,8 +1259,6 @@ func (a *Admin) scoresAgain(w http.ResponseWriter, r *http.Request, date string,
 		}
 	}
 
-	notes := []string{msg}
-
 	for _, p := range problems {
 		if i, ok := byRow[p.Row]; ok {
 			v.Scores.Rows[i].Problems = append(v.Scores.Rows[i].Problems, problemText(p))
@@ -1246,13 +1267,137 @@ func (a *Admin) scoresAgain(w http.ResponseWriter, r *http.Request, date string,
 		}
 	}
 
-	if status == http.StatusOK {
-		a.render(w, status, ui.AdminNightPage(a.site, v, strings.Join(notes, " "), ""))
+	text := strings.Join(notes, " ")
+
+	switch {
+	case v.Future || v.Cancelled: // no sheet to show it on
+		a.render(w, status, ui.AdminNightPage(a.site, v, "", text))
 
 		return
+	case status == http.StatusOK:
+		v.Scores.Flash = text
+	default:
+		v.Scores.Problem = text
 	}
 
-	a.render(w, status, ui.AdminNightPage(a.site, v, "", strings.Join(notes, " ")))
+	a.render(w, status, ui.AdminNightPage(a.site, v, "", ""))
+}
+
+// compareStored says where the typed sheet differs from what is stored:
+// under a row for its cells, else in the returned notes.
+func compareStored(stored ui.AdminScores, sheet *ui.AdminScores, known []quiz.KnownTeam) []string {
+	ids := map[string]string{}
+	for _, t := range known {
+		for _, k := range t.Keys {
+			ids[k] = strconv.FormatInt(t.ID, 10)
+		}
+	}
+
+	rows := map[string]ui.ScoreRow{}
+	for _, row := range stored.Rows {
+		rows[row.Team] = row
+	}
+
+	onSheet := map[string]bool{}
+
+	var added, removed, caps, notes []string
+
+	same := true
+
+	for i, row := range sheet.Rows {
+		if strings.TrimSpace(row.Name) == "" {
+			continue
+		}
+
+		id := row.Team
+		if id == "" || id == "new" {
+			id = ids[quiz.Key(row.Name)]
+		}
+
+		old, ok := rows[id]
+		if !ok {
+			added = append(added, row.Name)
+
+			continue
+		}
+
+		onSheet[id] = true
+
+		if diff := rowDiff(old, row); len(diff) > 0 {
+			same = false
+			sheet.Rows[i].Problems = append(sheet.Rows[i].Problems, "Stored now: "+strings.Join(diff, ", ")+".")
+		}
+	}
+
+	for _, row := range stored.Rows {
+		if !onSheet[row.Team] {
+			removed = append(removed, row.Name)
+		}
+	}
+
+	// An empty maximum is saved as 10.
+	most := func(caps []string, k int) string { return cmp.Or(cell(caps, k), "10") }
+
+	for k := range max(len(stored.Caps), len(sheet.Caps)) {
+		if was := most(stored.Caps, k); was != most(sheet.Caps, k) {
+			caps = append(caps, fmt.Sprintf("round %d: %s", k+1, was))
+		}
+	}
+
+	if len(removed) > 0 {
+		notes = append(notes, "Stored but not on your sheet, so saving removes: "+strings.Join(removed, ", ")+".")
+	}
+
+	if len(added) > 0 {
+		notes = append(notes, "On your sheet but not stored: "+strings.Join(added, ", ")+".")
+	}
+
+	if len(caps) > 0 {
+		notes = append(notes, "Stored maximum now: "+strings.Join(caps, ", ")+".")
+	}
+
+	if same && len(notes) == 0 {
+		notes = append(notes, "Your sheet is the same as what is stored.")
+	}
+
+	return notes
+}
+
+// rowDiff is old's cells where row has something else.
+func rowDiff(old, row ui.ScoreRow) []string {
+	var out []string
+
+	add := func(what, was, is string) {
+		if was != is {
+			out = append(out, what+": "+cmp.Or(was, "empty"))
+		}
+	}
+
+	add("name", strings.TrimSpace(old.Name), strings.TrimSpace(row.Name))
+	add("players", strings.TrimSpace(old.Players), strings.TrimSpace(row.Players))
+
+	for k := range max(len(old.Rounds), len(row.Rounds)) {
+		add("round "+strconv.Itoa(k+1), cell(old.Rounds, k), cell(row.Rounds, k))
+	}
+
+	add("total", cell([]string{old.Total}, 0), cell([]string{row.Total}, 0))
+
+	return out
+}
+
+// cell is a score field in one spelling, so "7,50" equals "7.5"; "" past the
+// end.
+func cell(cells []string, k int) string {
+	if k >= len(cells) {
+		return ""
+	}
+
+	s := strings.Replace(strings.TrimSpace(cells[k]), ",", ".", 1)
+	if f, err := strconv.ParseFloat(s, 64); err == nil {
+		return strconv.FormatFloat(f, 'f', -1, 64)
+	}
+
+	return s
 }
 
 func problemText(p quiz.Problem) string {

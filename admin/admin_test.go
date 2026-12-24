@@ -794,7 +794,7 @@ func TestScoresFormStale(t *testing.T) {
 		"version": {"old"}, "rows": {"1"}, "rounds": {"1"}, "name0": {"A"}, "r0-1": {"5"},
 	})
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
-	require.Contains(t, w.Body.String(), "Something changed elsewhere since this page was opened")
+	require.Contains(t, w.Body.String(), "something changed elsewhere since this page was opened")
 	require.Zero(t, f.changed)
 	require.Equal(t, int64(1), count(t, f, "2026-11-24"))
 
@@ -805,6 +805,83 @@ func TestScoresFormStale(t *testing.T) {
 	require.Equal(t, f.version(t), v.Get("version"))
 	w = f.raw(t, http.MethodPost, "/admin/nights/2026-11-24/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
 	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+}
+
+// A stale save shows what the next save would replace, and the answer is on
+// the sheet, where the browser lands.
+func TestScoresFormStaleShowsStored(t *testing.T) {
+	f := newAdmin(t)
+	const target = "/admin/nights/2026-11-24/scores"
+
+	send := func(v url.Values) *httptest.ResponseRecorder {
+		return f.raw(t, http.MethodPost, target, "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+	}
+
+	_, rep := f.put(t, "2026-11-24", "", team{"teams": []team{newTeam("A", 5, 7.5), newTeam("B", 6, 6), newTeam("Gone", 1, 1)}})
+	require.True(t, rep.Saved)
+
+	sheet := formFields(t, f.get(t, "/admin/nights/2026-11-24").Body.String(), target)
+
+	// Someone else corrects A, removes Gone, adds C and raises a maximum.
+	_, rep = f.put(t, "2026-11-24", "", team{
+		"config": team{"round_max_points": team{"2": 12}},
+		"teams":  []team{known("A", 9, 7.5), known("B", 6, 6), newTeam("C", 2, 2)},
+	})
+	require.True(t, rep.Saved)
+
+	for name, v := range sheet {
+		if v[0] == "7.5" {
+			sheet.Set(name, "7,50") // the same score
+		}
+	}
+
+	w := send(sheet)
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+
+	page := html.UnescapeString(w.Body.String())
+	require.Contains(t, page, "Stored now: round 1: 9.")
+	require.Equal(t, 1, strings.Count(page, "Stored now:"), "B is the same")
+	require.Contains(t, page, "saving removes: C.")
+	require.Contains(t, page, "not stored: Gone.")
+	require.Contains(t, page, "Stored maximum now: round 2: 12.")
+
+	_, after, ok := strings.Cut(page, `id="scores"`)
+	require.True(t, ok)
+	require.Contains(t, after, "Not saved:")
+	require.Equal(t, 1, strings.Count(page, "Not saved:"))
+
+	// Having seen it, saving again goes through, and "Saved." is in view.
+	w = send(formFields(t, page, target))
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+	require.Equal(t, "/admin/nights/2026-11-24?saved=1#top", w.Header().Get("Location"))
+}
+
+func TestScoresFormAnswersOnSheet(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 60})
+
+	row := func() url.Values {
+		return url.Values{"version": {f.version(t)}, "rows": {"1"}, "rounds": {"1"}, "name0": {"A"}, "r0-1": {"x"}}
+	}
+
+	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", row())
+	_, after, _ := strings.Cut(w.Body.String(), `id="scores"`)
+	require.Contains(t, after, "is not a score")
+
+	show := row()
+	show.Set("show", "1")
+	w = f.post(t, "/admin/nights/2026-11-24/scores", "scores", show)
+	_, after, _ = strings.Cut(w.Body.String(), `id="scores"`)
+	require.Contains(t, after, "Not saved yet.")
+
+	// Cancelled since: there is no sheet, so the answer is at the top.
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-17/schedule", "schedule", url.Values{"cancelled": {"1"}}).Code)
+
+	v := row()
+	v.Set("r0-1", "5")
+	w = f.post(t, "/admin/nights/2026-11-17/scores", "scores", v)
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "a cancelled night none.")
 }
 
 // Names go as typed: an unchanged raw name is saved unchanged, and one the
