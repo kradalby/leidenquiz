@@ -500,16 +500,19 @@ func TestNightPageIDsAreUnique(t *testing.T) {
 func TestTiePick(t *testing.T) {
 	f := newAdmin(t)
 	dbtest.Night(t, f.db, "2026-11-24", false,
-		dbtest.Score{Team: "A", Points: 70}, dbtest.Score{Team: "B", Points: 70}, dbtest.Score{Team: "C", Points: 70, Big: true})
-
-	c := strconv.FormatInt(dbtest.Team(t, f.db, "C"), 10)
-	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, "/admin/nights/2026-11-24/tiebreak", "tiebreak", url.Values{"version": {f.version(t)}, "team": {c}}).Code, "too big to win")
+		dbtest.Score{Team: "A", Points: 70}, dbtest.Score{Team: "B", Points: 70},
+		dbtest.Score{Team: "Too big", Points: 70, Big: true}, dbtest.Score{Team: "Too low", Points: 60})
 
 	_, tie, ok := strings.Cut(f.get(t, "/admin/nights/2026-11-24").Body.String(), "Tie for first")
 	require.True(t, ok)
 	tie, _, _ = strings.Cut(tie, "</form>")
 	require.Contains(t, tie, ">B</option>")
-	require.NotContains(t, tie, ">C</option>", "too big to win")
+
+	for _, loser := range []string{"Too big", "Too low"} {
+		id := strconv.FormatInt(dbtest.Team(t, f.db, loser), 10)
+		require.NotContains(t, tie, ">"+loser+"</option>")
+		require.Equal(t, http.StatusUnprocessableEntity, f.post(t, "/admin/nights/2026-11-24/tiebreak", "tiebreak", url.Values{"version": {f.version(t)}, "team": {id}}).Code, loser)
+	}
 
 	b := dbtest.Team(t, f.db, "B")
 	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/tiebreak", "tiebreak", url.Values{"version": {f.version(t)}, "team": {strconv.FormatInt(b, 10)}}).Code)

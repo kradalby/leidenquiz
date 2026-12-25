@@ -469,21 +469,24 @@ func TestAPITiebreak(t *testing.T) {
 	require.False(t, f.night(t, "2026-11-24").TiebreakTeamID.Valid)
 
 	// A now ties C: nobody decided that tie, so they share it. B has as many
-	// points, but is too big to win.
-	big := known("B", 8)
+	// points, but is too big to win; D has fewer.
+	big, d := known("B", 8), dbtest.Team(t, f.db, "D")
 	big["players"] = 7
-	tie := team{"teams": []team{known("A", 8), big, known("C", 8)}}
+	tie := team{"teams": []team{known("A", 8), big, known("C", 8), known("D", 7)}}
 	w, rep := f.put(t, "2026-11-24", "?dry_run=1", tie)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Equal(t, []string{"A", "C"}, rep.TiedFirst, "the dry run names the tie")
 
 	before, version := f.night(t, "2026-11-24"), f.version(t)
-	tie["tiebreak_team_id"] = dbtest.Team(t, f.db, "B")
-	w, rep = f.put(t, "2026-11-24", "", tie)
-	require.Equal(t, http.StatusUnprocessableEntity, w.Code, "B cannot win")
-	require.Equal(t, "bad_tiebreak", rep.Errors[0].Code)
-	require.Equal(t, before, f.night(t, "2026-11-24"), "nothing was saved")
-	require.Equal(t, version, f.version(t))
+
+	for _, loser := range []int64{dbtest.Team(t, f.db, "B"), d} {
+		tie["tiebreak_team_id"] = loser
+		w, rep = f.put(t, "2026-11-24", "", tie)
+		require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+		require.Equal(t, "bad_tiebreak", rep.Errors[0].Code)
+		require.Equal(t, before, f.night(t, "2026-11-24"), "nothing was saved")
+		require.Equal(t, version, f.version(t))
+	}
 
 	stored, err := f.db.ListNightResults(t.Context(), "2026-11-24")
 	require.NoError(t, err)
