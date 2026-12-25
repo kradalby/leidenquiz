@@ -38,13 +38,25 @@ func NameOK(name string) bool {
 		!strings.ContainsFunc(name, func(c rune) bool { return unicode.IsControl(c) || unicode.Is(unicode.Bidi_Control, c) })
 }
 
+// Number is a JSON number. Anything else, or one out of range, becomes NaN
+// for Plan to refuse: a decode error would not say which team.
+type Number float64
+
+func (n *Number) UnmarshalJSON(b []byte) error {
+	if err := json.Unmarshal(b, (*float64)(n)); err != nil {
+		*n = Number(math.NaN())
+	}
+
+	return nil
+}
+
 // Config is qlimaster's quiz config.
 type Config struct {
 	Rounds            int `json:"rounds"`
 	QuestionsPerRound int `json:"questions_per_round"`
 	// Caps take one decimal, as scores do.
-	MaxPoints      float64            `json:"max_points"`
-	RoundMaxPoints map[string]float64 `json:"round_max_points"`
+	MaxPoints      Number            `json:"max_points"`
+	RoundMaxPoints map[string]Number `json:"round_max_points"`
 }
 
 // Match is the uploader's decision for a name that is not a known key.
@@ -58,11 +70,11 @@ type Match struct {
 
 // UploadTeam is one qlimaster team row, plus an optional match.
 type UploadTeam struct {
-	Name    string   `json:"name"`
-	Players Players  `json:"players"`
-	Scores  Scores   `json:"scores"`
-	Total   *float64 `json:"total"`
-	Match   *Match   `json:"match"`
+	Name    string  `json:"name"`
+	Players Players `json:"players"`
+	Scores  Scores  `json:"scores"`
+	Total   *Number `json:"total"`
+	Match   *Match  `json:"match"`
 }
 
 // Players is a headcount as sent: qlimaster writes "4", or "" when unknown;
@@ -101,7 +113,7 @@ type Scores map[string]float64
 const badScores = "scores"
 
 func (s *Scores) UnmarshalJSON(b []byte) error {
-	var m map[string]json.RawMessage
+	var m map[string]*Number
 	if err := json.Unmarshal(b, &m); err != nil {
 		*s = Scores{badScores: math.NaN()}
 
@@ -110,17 +122,14 @@ func (s *Scores) UnmarshalJSON(b []byte) error {
 
 	*s = make(Scores, len(m))
 
-	for k, raw := range m {
-		var p *float64
-
-		err := json.Unmarshal(raw, &p)
+	for k, p := range m {
 		r, isRound := roundNumber(k)
 
 		switch {
-		case err != nil || p == nil && (!isRound || r > MaxRounds):
-			(*s)[k] = math.NaN()
 		case p != nil:
-			(*s)[k] = *p
+			(*s)[k] = float64(*p)
+		case !isRound || r > MaxRounds:
+			(*s)[k] = math.NaN()
 		}
 	}
 
@@ -187,7 +196,7 @@ func Caps(c *Config, rounds int) []int64 {
 	for i := range caps {
 		points := 10.0
 		if c != nil {
-			points = cmp.Or(max(c.RoundMaxPoints[strconv.Itoa(i+1)], 0), max(c.MaxPoints, 0), float64(max(c.QuestionsPerRound, 0)), 10)
+			points = float64(cmp.Or(max(c.RoundMaxPoints[strconv.Itoa(i+1)], 0), max(c.MaxPoints, 0), Number(max(c.QuestionsPerRound, 0)), 10))
 		}
 		caps[i] = int64(math.Round(points * 10))
 	}
@@ -316,9 +325,9 @@ func badConfig(c *Config) bool {
 	}
 
 	// Zero or less is unset.
-	badCap := func(p float64) bool {
-		tenths, ok := Tenths(p, MaxPoints)
-		return p > 0 && (!ok || tenths == 0)
+	badCap := func(p Number) bool {
+		_, ok := Tenths(float64(p), MaxPoints)
+		return !(p <= 0) && !ok // NaN is bad too
 	}
 
 	bad := c.Rounds < 0 || c.Rounds > MaxRounds || c.QuestionsPerRound > MaxPoints || badCap(c.MaxPoints)
@@ -418,7 +427,7 @@ func score(t UploadTeam, n int, caps []int64) (Line, []Problem) {
 		add(Problem{Code: "total_with_scores"})
 	case t.Total != nil:
 		// A night with no round count may still have had every round.
-		tenths, ok := Tenths(*t.Total, float64(MaxPoints*cmp.Or(n, MaxRounds)))
+		tenths, ok := totalTenths(float64(*t.Total), float64(MaxPoints*cmp.Or(n, MaxRounds)))
 		if !ok {
 			add(Problem{Code: "bad_score"})
 		}
@@ -461,17 +470,26 @@ func roundNumber(k string) (int, bool) {
 	return r, err == nil && r >= 1 && strconv.Itoa(r) == k
 }
 
-// Tenths is points in tenths. It refuses negatives, more than most and anything finer than one
-// decimal. The slack is some float steps, what a sum of such scores is off by; a
-// value like 7.60000001 is refused, not rounded.
+// Tenths is points in tenths. It refuses negatives, more than most and
+// anything finer than one decimal, never rounding.
 func Tenths(f, most float64) (int64, bool) {
 	t := math.Round(f * 10)
-	near := t / 10
-	step := math.Nextafter(near, math.Inf(1)) - near
-	if !(f >= 0 && f <= most) || math.Abs(f-near) > MaxRounds*step {
+	if !(f >= 0 && f <= most) || f != t/10 {
 		return 0, false
 	}
+
 	return int64(t), true
+}
+
+// totalTenths is Tenths for a sender's own total: a float sum of a night's
+// rounds may be some float steps off, which is no extra decimal.
+func totalTenths(f, most float64) (int64, bool) {
+	near := math.Round(f*10) / 10
+	if step := math.Nextafter(near, math.Inf(1)) - near; near > 0 && math.Abs(f-near) <= MaxRounds*step {
+		f = near
+	}
+
+	return Tenths(f, most)
 }
 
 var typedPoints = regexp.MustCompile(`^[0-9]{1,5}([.,][0-9]+)?$`)

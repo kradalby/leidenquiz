@@ -378,6 +378,15 @@ func (a *Admin) settings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Admin) saveSettings(w http.ResponseWriter, r *http.Request) {
+	// A field lost on the way is not one that was cleared.
+	for _, name := range []string{"weekday", "start", "fee", "arrive", "venue", "address", "room", "map", "booking", "upload_prompt"} {
+		if !r.PostForm.Has(name) {
+			http.Error(w, errForm.Error(), http.StatusBadRequest)
+
+			return
+		}
+	}
+
 	p, err := parseSettings(r)
 
 	var bad inputError
@@ -537,6 +546,7 @@ func (a *Admin) nightView(r *http.Request, date string) (ui.AdminNight, error) {
 
 		v.Stored = true
 		v.Start, v.Room, v.Note, v.Cancelled, v.Released = n.StartTime.String, n.Room.String, n.Note.String, n.Cancelled != 0, n.Released != 0
+		v.CancelBox = v.Cancelled
 		v.Scores.Live = v.Released
 		v.Quizmaster, v.Theme, v.Playlist = n.Quizmaster.String, n.MusicTheme.String, n.PlaylistUrl.String
 		v.PlayedVenue, v.PlayedRoom, v.PlayedTime = n.PlayedVenue.String, n.PlayedRoom.String, n.PlayedTime.String
@@ -624,7 +634,7 @@ func typed(v *ui.AdminNight, r *http.Request) {
 
 	switch f.Get("form") {
 	case "schedule":
-		v.Start, v.Room, v.Note, v.Cancelled = f.Get("start"), f.Get("room"), f.Get("note"), f.Get("cancelled") == "1"
+		v.Start, v.Room, v.Note, v.CancelBox = f.Get("start"), f.Get("room"), f.Get("note"), f.Get("cancelled") == "1"
 	case "info":
 		v.Quizmaster, v.Theme, v.Playlist = f.Get("quizmaster"), f.Get("theme"), f.Get("playlist")
 		for i := range v.Tracks {
@@ -698,9 +708,10 @@ func (a *Admin) change(w http.ResponseWriter, r *http.Request, fn func(ctx conte
 var errNoNight = inputError("There is no such night yet.")
 
 // current refuses an action from a page that is out of date: what it would
-// delete, publish or merge is not what the page showed. The forms that only
-// store their own fields do without, so an upload elsewhere never costs
-// anyone a typed music round.
+// delete, publish or merge is not what the page showed. Every team form
+// counts: an old rename would undo a newer one. A night's schedule, music and
+// venue forms do without, so an upload elsewhere never costs anyone a typed
+// music round.
 func current(ctx context.Context, q *dbsqlc.Queries, r *http.Request) error {
 	version, err := q.GetVersion(ctx)
 	if err == nil && r.PostForm.Get("version") != version {
@@ -1163,7 +1174,7 @@ func (a *Admin) saveScores(w http.ResponseWriter, r *http.Request) {
 
 	caps, rows, err := readSheet(r.PostForm)
 	if err != nil {
-		http.Error(w, "The form could not be read; reload the page.", http.StatusBadRequest)
+		http.Error(w, errForm.Error(), http.StatusBadRequest)
 
 		return
 	}
@@ -1243,10 +1254,6 @@ func (a *Admin) scoresAgain(w http.ResponseWriter, r *http.Request, date string,
 		notes = append(notes, compareStored(stored, &v.Scores)...)
 	}
 
-	// The sheet hides what is stored, so the page's other forms are no newer
-	// than it: one must not publish or delete scores nobody saw.
-	v.Version = v.Scores.Version
-
 	// Problems count rows from 1 without the removed ones, as parseScores does.
 	byRow := map[int]int{}
 	for i, row := range v.Scores.Rows {
@@ -1285,6 +1292,8 @@ func (a *Admin) scoresAgain(w http.ResponseWriter, r *http.Request, date string,
 	default:
 		v.Scores.Problem = text
 	}
+
+	v.Version = ""
 
 	a.render(w, status, ui.AdminNightPage(a.site, v, "", ""))
 }
@@ -1339,6 +1348,11 @@ func compareStored(stored ui.AdminScores, sheet *ui.AdminScores) []string {
 		}
 
 		onSheet[id] = true
+
+		// The name may have matched another team when it was typed.
+		if row.Team == "" && strings.TrimSpace(row.Name) != teams[id] {
+			sheet.Rows[i].Problems = append(sheet.Rows[i].Problems, "Matches "+teams[id]+" now.")
+		}
 
 		if diff := rowDiff(old, row); len(diff) > 0 {
 			same = false
@@ -1545,7 +1559,7 @@ func parseScores(version string, caps []string, rows []ui.ScoreRow) (quiz.Upload
 
 	rounds := usedRounds(caps, rows)
 	if rounds > 0 {
-		c := quiz.Config{Rounds: rounds, RoundMaxPoints: map[string]float64{}}
+		c := quiz.Config{Rounds: rounds, RoundMaxPoints: map[string]quiz.Number{}}
 
 		for k, s := range caps[:rounds] {
 			p, err := sheetPoints(s, fmt.Sprintf("Round %d maximum", k+1))
@@ -1561,7 +1575,7 @@ func parseScores(version string, caps []string, rows []ui.ScoreRow) (quiz.Upload
 				return u, inputError(fmt.Sprintf("Round %d: the maximum must be more than 0.", k+1))
 			}
 
-			c.RoundMaxPoints[strconv.Itoa(k+1)] = *p
+			c.RoundMaxPoints[strconv.Itoa(k+1)] = quiz.Number(*p)
 		}
 
 		u.Config = &c
@@ -1587,10 +1601,12 @@ func parseScores(version string, caps []string, rows []ui.ScoreRow) (quiz.Upload
 			}
 		}
 
-		var err error
-		if t.Total, err = sheetPoints(row.Total, name+", total"); err != nil {
+		total, err := sheetPoints(row.Total, name+", total")
+		if err != nil {
 			return u, err
 		}
+
+		t.Total = (*quiz.Number)(total)
 
 		switch row.Team {
 		case "":

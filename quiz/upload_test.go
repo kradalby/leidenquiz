@@ -2,6 +2,7 @@ package quiz
 
 import (
 	"encoding/json"
+	"math"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,7 +36,7 @@ func TestKey(t *testing.T) {
 func TestCaps(t *testing.T) {
 	require.Equal(t, []int64{100, 100, 100, 100, 100, 100, 100, 100}, Caps(nil, 8))
 	require.Equal(t, []int64{150, 150}, Caps(&Config{MaxPoints: 15}, 2))
-	got := Caps(&Config{QuestionsPerRound: 10, RoundMaxPoints: map[string]float64{"8": 11}}, 8)
+	got := Caps(&Config{QuestionsPerRound: 10, RoundMaxPoints: map[string]Number{"8": 11}}, 8)
 	require.Equal(t, int64(100), got[0])
 	require.Equal(t, int64(110), got[7])
 }
@@ -190,7 +191,7 @@ func TestPlanBadScore(t *testing.T) {
 // TestPlanBounds keeps numbers from the API inside what the store and the
 // standings key hold.
 func TestPlanBounds(t *testing.T) {
-	f := func(v float64) *float64 { return &v }
+	f := func(v Number) *Number { return &v }
 	tests := []struct {
 		name   string
 		config *Config
@@ -203,8 +204,8 @@ func TestPlanBounds(t *testing.T) {
 		{"max rounds", &Config{Rounds: MaxRounds}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, nil},
 		{"huge cap", &Config{MaxPoints: MaxPoints + 1}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
 		{"huge questions", &Config{QuestionsPerRound: MaxPoints + 1}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
-		{"huge round cap", &Config{RoundMaxPoints: map[string]float64{"1": MaxPoints + 1}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
-		{"negative cap is unset", &Config{MaxPoints: -5, RoundMaxPoints: map[string]float64{"1": -1}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, []int64{100}},
+		{"huge round cap", &Config{RoundMaxPoints: map[string]Number{"1": MaxPoints + 1}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
+		{"negative cap is unset", &Config{MaxPoints: -5, RoundMaxPoints: map[string]Number{"1": -1}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, []int64{100}},
 		{"far round", nil, UploadTeam{Name: "Dark Horse", Scores: map[string]float64{"5000000": 1}}, []Problem{{Row: 1, Code: "bad_score", Round: 5000000}}, []int64{}},
 		{"huge score", nil, UploadTeam{Name: "Dark Horse", Scores: map[string]float64{"1": 1e300}}, []Problem{{Row: 1, Code: "bad_score", Round: 1}}, nil},
 		{"score over max", nil, UploadTeam{Name: "Dark Horse", Scores: map[string]float64{"1": MaxPoints + 0.1}}, []Problem{{Row: 1, Code: "bad_score", Round: 1}}, nil},
@@ -214,13 +215,13 @@ func TestPlanBounds(t *testing.T) {
 		{"total at every round", nil, UploadTeam{Name: "Dark Horse", Total: f(MaxPoints * MaxRounds)}, nil, nil},
 		{"total over its rounds", &Config{Rounds: 2}, UploadTeam{Name: "Dark Horse", Total: f(2*MaxPoints + 1)}, []Problem{{Row: 1, Code: "bad_score"}}, nil},
 		{"decimal cap", &Config{MaxPoints: 10.5}, UploadTeam{Name: "Dark Horse", Scores: scores(10.5)}, nil, []int64{105}},
-		{"decimal round cap", &Config{RoundMaxPoints: map[string]float64{"1": 7.5}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, []int64{75}},
+		{"decimal round cap", &Config{RoundMaxPoints: map[string]Number{"1": 7.5}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, []int64{75}},
 		{"cap finer than a tenth", &Config{MaxPoints: 10.55}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
-		{"padded cap key", &Config{RoundMaxPoints: map[string]float64{"03": 12}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
-		{"far cap key", &Config{RoundMaxPoints: map[string]float64{"31": 12}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
-		{"cap past the rounds", &Config{Rounds: 8, RoundMaxPoints: map[string]float64{"9": 10}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config", Round: 9}}, nil},
-		{"cap past the scored rounds", &Config{RoundMaxPoints: map[string]float64{"2": 10}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config", Round: 2}}, nil},
-		{"unset cap past the rounds", &Config{Rounds: 1, RoundMaxPoints: map[string]float64{"2": 0}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, []int64{100}},
+		{"padded cap key", &Config{RoundMaxPoints: map[string]Number{"03": 12}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
+		{"far cap key", &Config{RoundMaxPoints: map[string]Number{"31": 12}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
+		{"cap past the rounds", &Config{Rounds: 8, RoundMaxPoints: map[string]Number{"9": 10}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config", Round: 9}}, nil},
+		{"cap past the scored rounds", &Config{RoundMaxPoints: map[string]Number{"2": 10}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config", Round: 2}}, nil},
+		{"unset cap past the rounds", &Config{Rounds: 1, RoundMaxPoints: map[string]Number{"2": 0}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, []int64{100}},
 		{"almost one decimal", nil, UploadTeam{Name: "Dark Horse", Scores: scores(7.60000001)}, []Problem{{Row: 1, Code: "bad_score", Round: 1}}, nil},
 		{"tenths in binary", nil, UploadTeam{Name: "Dark Horse", Scores: scores(7.6, 0.1+0.2)}, nil, nil},
 	}
@@ -259,7 +260,7 @@ func TestPlanUnrecordedRound(t *testing.T) {
 }
 
 func TestPlanTotalsOnly(t *testing.T) {
-	total := 54.5
+	total := Number(54.5)
 	lines, problems := plan(t, []KnownTeam{darkHorse}, UploadTeam{Name: "Dark Horse", Total: &total})
 	require.Empty(t, problems)
 	require.Nil(t, lines[0].Rounds)
@@ -395,7 +396,7 @@ func TestPlanSharedLabel(t *testing.T) {
 // Without a config the stored caps say how many rounds the night had: they
 // bound a total and set every row's width.
 func TestPlanStoredRounds(t *testing.T) {
-	f := func(v float64) *float64 { return &v }
+	f := func(v Number) *Number { return &v }
 	known := []KnownTeam{darkHorse, {ID: 2, Name: "B", Keys: []string{"b"}}}
 	eight := []int64{100, 100, 100, 100, 100, 100, 100, 100}
 
@@ -414,7 +415,7 @@ func TestPlanStoredRounds(t *testing.T) {
 // A config that only sets caps, as a spreadsheet's, keeps the stored round
 // count.
 func TestPlanConfigWithoutRounds(t *testing.T) {
-	f := func(v float64) *float64 { return &v }
+	f := func(v Number) *Number { return &v }
 	known := []KnownTeam{darkHorse, {ID: 2, Name: "B", Keys: []string{"b"}}}
 	eight := []int64{100, 100, 100, 100, 100, 100, 100, 100}
 
@@ -482,8 +483,21 @@ func TestPlanBrokenBytes(t *testing.T) {
 }
 
 func TestTenths(t *testing.T) {
-	for _, f := range []float64{1e-12, 1e-14, 7.60000000001, 75.60000000001, 999.9000000005, 7.55, -1, 1000.1} {
+	for _, f := range []float64{1e-323, 1e-12, 7.60000000000001, 999.900000000001, 999.999999999999, 7.55, -1, 1000.1, math.NaN(), math.Inf(1)} {
 		_, ok := Tenths(f, MaxPoints)
+		require.False(t, ok, f)
+	}
+
+	for tenths := range int64(MaxPoints*10 + 1) {
+		got, ok := Tenths(float64(tenths)/10, MaxPoints)
+		require.True(t, ok, tenths)
+		require.Equal(t, tenths, got)
+	}
+}
+
+func TestTotalTenths(t *testing.T) {
+	for _, f := range []float64{1e-323, 1e-12, 75.60000000001, 999.9000000005, 7.55, -1, 1000.1, math.NaN()} {
+		_, ok := totalTenths(f, MaxPoints)
 		require.False(t, ok, f)
 	}
 
@@ -492,7 +506,26 @@ func TestTenths(t *testing.T) {
 		sum += 7.6
 	}
 
-	got, ok := Tenths(sum, MaxPoints)
+	require.NotEqual(t, 228.0, sum)
+
+	got, ok := totalTenths(sum, MaxPoints)
 	require.True(t, ok, "a sum's rounding is no extra decimal")
 	require.Equal(t, int64(2280), got)
+}
+
+func TestPlanNumbersOutOfRange(t *testing.T) {
+	for body, code := range map[string]string{
+		`{"teams":[{"name":"A","match":{"new":true},"total":1e309}]}`:                                       "bad_score",
+		`{"teams":[{"name":"A","match":{"new":true},"total":"9"}]}`:                                         "bad_score",
+		`{"config":{"max_points":1e309},"teams":[{"name":"A","match":{"new":true},"total":9}]}`:             "bad_config",
+		`{"config":{"round_max_points":{"1":1e309}},"teams":[{"name":"A","match":{"new":true},"total":9}]}`: "bad_config",
+		`{"config":{"max_points":10.00000000000001},"teams":[{"name":"A","match":{"new":true},"total":9}]}`: "bad_config",
+	} {
+		var u Upload
+		require.NoError(t, json.Unmarshal([]byte(body), &u))
+
+		_, _, problems := Plan(u, nil, nil)
+		require.Len(t, problems, 1, body)
+		require.Equal(t, code, problems[0].Code, body)
+	}
 }

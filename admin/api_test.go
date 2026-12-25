@@ -566,10 +566,17 @@ func TestAPIRepeatedField(t *testing.T) {
 		"Scores": `{"teams":[{"name":"A","scores":{"1":10},"Scores":{"1":3},"match":{"new":true}}]}`,
 		"1":      `{"teams":[{"name":"A","scores":{"1":10,"1":3},"match":{"new":true}}]}`,
 		"2":      `{"config":{"round_max_points":{"2":15,"2":10}},"teams":[{"name":"A","scores":{"1":1,"2":3},"match":{"new":true}}]}`,
+		"TOTAL":  `{"teams":[{"name":"A","total":1,"TOTAL":2}]}`,
+		"config": `{"config":{},"config":"text","teams":[]}`,
 		"teams":  `{"teams":[],"x":[{"a":1},{"a":1e999}],"teams":[{"name":"A","scores":{"1":3},"match":{"new":true}}]}`,
 	} {
 		w := f.raw(t, http.MethodPut, "/admin/api/nights/2026-11-24/results?dry_run=1", "application/json", strings.NewReader(body))
 		require.Equal(t, http.StatusBadRequest, w.Code, body)
 		require.JSONEq(t, `{"error":"repeated_field","field":"`+field+`"}`, w.Body.String())
 	}
+
+	// The decoder takes these for unknown fields, not for a second name.
+	w := f.raw(t, http.MethodPut, "/admin/api/nights/2026-11-24/results?dry_run=1", "application/json",
+		strings.NewReader(`{"teams":[{"name":"A"," name":"x","Straße":1,"STRASSE":2,"scores":{"1":3},"match":{"new":true}}]}`))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 }

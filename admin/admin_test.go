@@ -226,7 +226,7 @@ func validSettings() url.Values {
 	return url.Values{
 		"weekday": {"3"}, "start": {"19:30"}, "fee": {"€4,5"}, "arrive": {"Come early."},
 		"venue": {"De Waag"}, "address": {"Aalmarkt 21, Leiden"}, "room": {"downstairs"},
-		"map": {"https://maps.example/waag"}, "booking": {""},
+		"map": {"https://maps.example/waag"}, "booking": {""}, "upload_prompt": {"Own prompt."},
 	}
 }
 
@@ -243,6 +243,25 @@ func TestSaveSettings(t *testing.T) {
 	require.Equal(t, int64(450), st.FeeCents)
 	require.Equal(t, "De Waag", st.VenueName)
 	require.Empty(t, st.BookingUrl)
+}
+
+// A field lost on the way must not clear what is stored.
+func TestSettingsIncomplete(t *testing.T) {
+	f := newAdmin(t)
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/settings", "settings", validSettings()).Code)
+
+	want, err := f.db.GetSettings(t.Context())
+	require.NoError(t, err)
+
+	for name := range validSettings() {
+		v := validSettings()
+		v.Del(name)
+		require.Equal(t, http.StatusBadRequest, f.post(t, "/admin/settings", "settings", v).Code, name)
+	}
+
+	got, err := f.db.GetSettings(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, want, got)
 }
 
 func TestSavePrompt(t *testing.T) {
@@ -1398,24 +1417,114 @@ func TestOldPagesDoNotAct(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, w.Code)
 }
 
-// A redrawn sheet hides what is stored, so its page is no newer than it.
-func TestScoresFormShowKeepsPageOld(t *testing.T) {
+// A redrawn sheet hides what is stored, so its page has no form that acts on it.
+func TestScoresFormUnsavedDoesNotAct(t *testing.T) {
+	const night = "/admin/nights/2026-11-24"
+
+	f := newAdmin(t)
+	a, b := dbtest.Team(t, f.db, "A"), dbtest.Team(t, f.db, "B")
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 5}, dbtest.Score{Team: "B", Points: 5})
+	require.NotEqual(t, a, b)
+
+	sheet := formFields(t, f.get(t, night).Body.String(), night+"/scores")
+	_, rep := f.put(t, "2026-11-24", "", team{"teams": []team{known("A", 9), known("B", 9)}})
+	require.True(t, rep.Saved)
+
+	acts := []string{"/publish", "/tiebreak", "/delete-results", "/delete"}
+	page := f.get(t, night).Body.String()
+
+	for _, act := range acts {
+		require.Contains(t, page, `action="`+night+act+`"`)
+	}
+
+	send := func(v url.Values) string {
+		return f.raw(t, http.MethodPost, night+"/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode())).Body.String()
+	}
+
+	// Refused as stale, the sheet takes the fresh version; Show passes it on.
+	stale := send(sheet)
+	require.Contains(t, stale, "changed elsewhere")
+
+	again := formFields(t, stale, night+"/scores")
+	require.Equal(t, f.version(t), again.Get("version"))
+	again.Set("show", "1")
+
+	for _, page := range []string{stale, send(again)} {
+		for _, act := range acts {
+			require.NotContains(t, page, `action="`+night+act+`"`)
+		}
+	}
+}
+
+// Each form that acts carries the version of the page it is on.
+func TestActingFormsCarryVersion(t *testing.T) {
+	const night = "/admin/nights/2026-11-24"
+
+	f := newAdmin(t)
+	unused := dbtest.Team(t, f.db, "Unused")
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(unused, "alias"), "alias", url.Values{"spelling": {"Spare"}}).Code)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 5}, dbtest.Score{Team: "B", Points: 5})
+
+	for page, actions := range map[string][]string{
+		night: {night + "/publish", night + "/tiebreak", night + "/delete-results", night + "/delete", night + "/scores"},
+		"/admin/teams": {
+			teamPath(unused, "rename"), teamPath(unused, "alias"), teamPath(unused, "unalias"),
+			teamPath(unused, "merge"), teamPath(unused, "delete"),
+		},
+	} {
+		body := f.get(t, page).Body.String()
+		for _, action := range actions {
+			require.Equal(t, f.version(t), formFields(t, body, action).Get("version"), action)
+		}
+	}
+}
+
+// A refused schedule keeps the typed checkbox, and the page around it stays
+// as stored.
+func TestRefusedCancelKeepsSheet(t *testing.T) {
+	const night = "/admin/nights/2026-11-24"
+
 	f := newAdmin(t)
 	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 5})
 
-	const night = "/admin/nights/2026-11-24"
-
-	v := formFields(t, f.get(t, night).Body.String(), night+"/scores")
-	_, rep := f.put(t, "2026-11-24", "", team{"teams": []team{known("A", 9)}})
-	require.True(t, rep.Saved)
-
-	v.Set("show", "1")
-	shown := f.raw(t, http.MethodPost, night+"/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode())).Body.String()
-	w := f.raw(t, http.MethodPost, night+"/publish", "application/x-www-form-urlencoded", strings.NewReader(formFields(t, shown, night+"/publish").Encode()))
+	w := f.post(t, night+"/schedule", "schedule", url.Values{"cancelled": {"1"}})
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+
+	page := w.Body.String()
+	require.Equal(t, "1", formFields(t, page, night+"/schedule").Get("cancelled"))
+	require.Equal(t, "A", formFields(t, page, night+"/scores").Get("name0"))
 }
 
-// A stale sheet says which team a name matches now, and any change in it.
+func TestScoresFormIncomplete(t *testing.T) {
+	const night = "/admin/nights/2026-11-24"
+
+	f := newAdmin(t)
+	_, rep := f.put(t, "2026-11-24", "", team{
+		"config": map[string]any{"rounds": 2, "max_points": 12}, "teams": []team{newTeam("A", 5, 6)},
+	})
+	require.True(t, rep.Saved)
+
+	page := f.get(t, night).Body.String()
+	version := f.version(t)
+
+	for _, lost := range []string{"cap-2", "r0-2", "name0", "team0", "players0", "filled", "rows", "rounds"} {
+		for _, show := range []string{"", "1"} {
+			v := formFields(t, page, night+"/scores")
+			require.True(t, v.Has(lost), lost)
+			v.Del(lost)
+
+			if show != "" {
+				v.Set("show", show)
+			}
+
+			w := f.raw(t, http.MethodPost, night+"/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+			require.Equal(t, http.StatusBadRequest, w.Code, lost)
+		}
+	}
+
+	require.Equal(t, version, f.version(t), "nothing was written")
+}
+
 func TestScoresFormStaleMatch(t *testing.T) {
 	f := newAdmin(t)
 	alpha, beta := dbtest.Team(t, f.db, "Alpha"), dbtest.Team(t, f.db, "Beta")
@@ -1429,7 +1538,14 @@ func TestScoresFormStaleMatch(t *testing.T) {
 	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", old)
 	require.Contains(t, w.Body.String(), "not stored: Red (Beta).")
 
-	_, rep := f.put(t, "2026-11-24", "", team{"teams": []team{known(" Red ", 9)}})
+	_, rep := f.put(t, "2026-11-24", "", team{"teams": []team{known("Red", 9)}})
+	require.True(t, rep.Saved)
+
+	old.Set("version", "old")
+	w = f.post(t, "/admin/nights/2026-11-24/scores", "scores", old)
+	require.Contains(t, w.Body.String(), "Matches Beta now.", "also when every cell is the same")
+
+	_, rep = f.put(t, "2026-11-24", "", team{"teams": []team{known(" Red ", 9)}})
 	require.True(t, rep.Saved)
 
 	old.Set("version", "old")

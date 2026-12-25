@@ -519,9 +519,28 @@ func dryRun(raw string) (bool, error) {
 	return false, errDryRun
 }
 
-// repeatedField is a field some object in dec's next value has twice, by the
-// decoder's own case-blind rule. The value must be valid JSON.
-func repeatedField(dec *json.Decoder) (string, bool) {
+// uploadFields are the fields the decoder looks for, in any case.
+var uploadFields = []string{
+	"version", "config", "teams", "tiebreak_team_id",
+	"rounds", "questions_per_round", "max_points", "round_max_points",
+	"name", "players", "scores", "total", "match",
+	"team_id", "remember", "new",
+}
+
+// repeatedField finds an object with a field twice in a JSON document: the
+// same name, or one upload field in two cases.
+func repeatedField(doc []byte) (string, bool) {
+	if !json.Valid(doc) {
+		return "", false
+	}
+
+	dec := json.NewDecoder(bytes.NewReader(doc))
+	dec.UseNumber() // one out of range is for Plan to refuse
+
+	return repeatedIn(dec)
+}
+
+func repeatedIn(dec *json.Decoder) (string, bool) {
 	open, _ := dec.Token()
 	if open != json.Delim('{') && open != json.Delim('[') {
 		return "", false
@@ -534,14 +553,19 @@ func repeatedField(dec *json.Decoder) (string, bool) {
 			t, _ := dec.Token()
 			name, _ := t.(string)
 
-			if seen[quiz.Key(name)] {
+			key := name
+			if i := slices.IndexFunc(uploadFields, func(f string) bool { return strings.EqualFold(f, name) }); i >= 0 {
+				key = uploadFields[i]
+			}
+
+			if seen[key] {
 				return name, true
 			}
 
-			seen[quiz.Key(name)] = true
+			seen[key] = true
 		}
 
-		if name, ok := repeatedField(dec); ok {
+		if name, ok := repeatedIn(dec); ok {
 			return name, true
 		}
 	}
@@ -586,19 +610,14 @@ func (a *Admin) putResults(w http.ResponseWriter, r *http.Request) {
 	// Unmarshal takes one JSON document: a second one after it is an error.
 	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxUpload))
 	if err == nil {
-		err = json.Unmarshal(b, &body)
-	}
-
-	// The decoder keeps the last of two equal fields, unseen.
-	if err == nil {
-		dec := json.NewDecoder(bytes.NewReader(b))
-		dec.UseNumber()
-
-		if field, ok := repeatedField(dec); ok {
+		// The decoder keeps the last of two equal fields, unseen.
+		if field, ok := repeatedField(b); ok {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "repeated_field", "field": field})
 
 			return
 		}
+
+		err = json.Unmarshal(b, &body)
 	}
 
 	var tooBig *http.MaxBytesError

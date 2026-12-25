@@ -57,6 +57,8 @@ type AdminNight struct {
 	Room      string
 	Note      string
 	Cancelled bool
+	// CancelBox is the Cancelled checkbox, as stored or as typed.
+	CancelBox bool
 	Released  bool
 	Teams     int
 	// Tied are the eligible teams tied for first; Tiebreak is the pick.
@@ -73,7 +75,9 @@ type AdminNight struct {
 	// Prompt is the upload prompt with this night filled in; empty hides it.
 	Prompt string
 
-	// Version is what the page shows, for the forms that act on it.
+	// Version is what the page shows, for the forms that act on it. "" is a
+	// page with an unsaved sheet: it hides what is stored, so nothing on it
+	// may act on that.
 	Version string
 
 	Scores AdminScores
@@ -206,7 +210,6 @@ func submit(label string) elem.Node {
 // input on reload would put it beside a newer hidden version. The
 // handler checks name, so an empty or mangled body is refused instead of
 // clearing fields.
-// A field with a list turns it on again, since Firefox shows no list without.
 //
 // version is what the page showed, for a handler that refuses an older one;
 // "" sends none.
@@ -374,7 +377,7 @@ func AdminTeamsPage(site Site, teams []AdminTeam, version, flash, problem string
 				),
 				form(base+"/merge", "merge", version,
 					note("For two teams that are really one: the other team's scores, spellings and tie-break wins move to "+t.Name+", and it is deleted."),
-					field("Name of the team to merge into this one", "from", "", attrs.Props{attrs.ID: "from-" + id, attrs.List: "team-names", attrs.Autocomplete: "on"}),
+					field("Name of the team to merge into this one", "from", "", attrs.Props{attrs.ID: "from-" + id, attrs.List: "team-names"}),
 					elem.Label(attrs.Props{attrs.For: "confirm-" + id, attrs.Class: "flex min-h-11 items-center gap-3 text-base"},
 						elem.Input(attrs.Props{attrs.Type: "checkbox", attrs.Name: "confirm", attrs.ID: "confirm-" + id, attrs.Value: "1", attrs.Class: "size-5"}),
 						elem.Text("Yes, merge it into "+t.Name+". This cannot be undone.")),
@@ -398,9 +401,14 @@ func AdminTeamsPage(site Site, teams []AdminTeam, version, flash, problem string
 func AdminNightPage(site Site, n AdminNight, flash, problem string) *elem.Element {
 	base := "/admin/nights/" + n.Date
 
-	body := []elem.Node{
-		section("Publish", form(base+"/publish", "publish", n.Version, publishControls(n)...)),
+	unsaved := n.Version == ""
+
+	publish := form(base+"/publish", "publish", n.Version, publishControls(n)...)
+	if unsaved {
+		publish = note("Save the scores first, or open the page again to drop them.")
 	}
+
+	body := []elem.Node{section("Publish", publish)}
 
 	// Scores are for nights that were played.
 	if !n.Future && !n.Cancelled {
@@ -414,7 +422,7 @@ func AdminNightPage(site Site, n AdminNight, flash, problem string) *elem.Elemen
 		body = append(body, section("Scores", scoresForm(base, n.Scores)))
 	}
 
-	if len(n.Tied) > 1 {
+	if len(n.Tied) > 1 && !unsaved {
 		body = append(body, section("Tie for first", tiebreak(base, n)))
 	}
 
@@ -425,7 +433,7 @@ func AdminNightPage(site Site, n AdminNight, flash, problem string) *elem.Elemen
 				field("Start time", "start", n.Start, attrs.Props{attrs.Type: "time"}),
 				field("Room", "room", n.Room, nil),
 				field("Note on the front page", "note", n.Note, nil),
-				check("Cancelled", "cancelled", n.Cancelled),
+				check("Cancelled", "cancelled", n.CancelBox),
 				submit("Save schedule"),
 			)),
 		section("Quizmaster and music round", musicForm(base, n)),
@@ -439,7 +447,7 @@ func AdminNightPage(site Site, n AdminNight, flash, problem string) *elem.Elemen
 			)),
 	)
 
-	if n.Stored {
+	if n.Stored && !unsaved {
 		body = append(body, section("Delete", deleteForms(base, n)...))
 	}
 
@@ -549,7 +557,7 @@ func scoresForm(base string, s AdminScores) elem.Node {
 		}
 
 		cells := append(make([]elem.Node, 0, cols),
-			input("name"+n, r.Name, label+" name", inputClass+" min-w-40", attrs.Props{attrs.List: "team-names", attrs.Autocomplete: "on"}),
+			input("name"+n, r.Name, label+" name", inputClass+" min-w-40", attrs.Props{attrs.List: "team-names"}),
 			elem.Td(attrs.Props{attrs.Class: "p-1"}, elem.Select(attrs.Props{attrs.Name: "team" + n, attrs.AriaLabel: label + " team", attrs.Class: inputClass + " min-w-40"}, opts...)),
 			input("players"+n, r.Players, label+" players", cellClass, attrs.Props{inputMode: "numeric"}),
 		)

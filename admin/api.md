@@ -97,7 +97,8 @@ and, optionally, `tiebreak_team_id`:
 ```
 
 Exactly one JSON document: anything after it is 400 `bad_json`. No object may
-have a field twice, such as one round with two scores: 400 `repeated_field`.
+have a field twice, such as one round with two scores, or `scores` beside
+`Scores`: 400 `repeated_field`.
 
 Name resolution for each team, in order:
 
@@ -128,10 +129,12 @@ Other rules:
   (`"03"` is refused). A missing key or `null` means unrecorded: leave a
   blank cell's key out. A bad key is refused even with `null`. An explicit `0` means zero: keep it. At most one decimal; 0 to 1000. A row whose scores are all
   `null` has no scores. A score that is not a number (`"9"`), or `scores`
-  that is not an object, is `bad_score` on its row.
+  that is not an object, is `bad_score` on its row. Numbers are read as 64-bit
+  floats; one too large for that is out of range.
 - `total` is allowed only without `scores` (totals-only archive rows), at
   most 1000 per round of the night (30 rounds when it has no round count).
-  Otherwise the total is the sum of the rounds.
+  It may be off by the rounding of a float sum (`54.50000000000001`); scores
+  and caps may not. Without `total` it is the sum of the rounds.
 - The night's round count is `config.rounds`, else its stored caps' count,
   raised to the last round any team has a score for. From a spreadsheet,
   always send `config.rounds`: the number of round columns.
@@ -270,7 +273,7 @@ stop and tell the user.
 | 422  | `no_scores`         | A row has neither `scores` nor `total`.                                                    |
 | 422  | `total_with_scores` | A row has both.                                                                            |
 | 422  | `bad_score`         | Out of range, more than one decimal, or a bad round key.                                   |
-| 422  | `bad_config`        | Rounds or a cap out of range, or a bad or past-the-last-round `round_max_points` key.      |
+| 422  | `bad_config`        | Rounds or a cap out of range or no number, or a bad or too high `round_max_points` key.    |
 | 422  | `bad_players`       | `players` is not a whole number from 1 to 100.                                             |
 | 422  | `bad_tiebreak`      | `tiebreak_team_id` is not one of the teams tied for first.                                 |
 
