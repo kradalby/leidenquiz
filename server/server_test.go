@@ -139,6 +139,17 @@ func TestRoundBreakdown(t *testing.T) {
 	require.NotContains(t, body(t, get(t, h, "/rounds/2026-11-17")), "<abbr", "no rounds, no round columns")
 }
 
+// A quiz published on its own night is the last one, not the next.
+func TestHomeAfterPublish(t *testing.T) {
+	for released, next := range map[bool]string{false: "2026-12-01", true: "2026-12-08"} {
+		d := dbtest.Open(t)
+		dbtest.Night(t, d, "2026-12-01", released, dbtest.Score{Team: "A", Points: 5})
+		_, h := newServer(t, d)
+
+		require.Contains(t, body(t, get(t, h, "/")), `"startDate":"`+next+`T20:00:00`)
+	}
+}
+
 // 11 out of 10 is perfect too.
 func TestRoundOverMaximum(t *testing.T) {
 	d := dbtest.Open(t)

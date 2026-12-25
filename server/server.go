@@ -239,12 +239,24 @@ func (s *Server) buildHome(ctx context.Context, q *dbsqlc.Queries) (*elem.Elemen
 
 	d := defaults(st)
 
-	first, err := quiz.Occurrences(d, ov, today, 1)
+	// Once tonight's quiz is published it is the last one, not the next.
+	from := today
+
+	n, err := q.GetNight(ctx, today)
+	if err != nil && !isNoRows(err) {
+		return nil, fmt.Errorf("tonight: %w", err)
+	}
+
+	if n.Released != 0 && n.Cancelled == 0 {
+		from = quiz.Today(s.now().AddDate(0, 0, 1))
+	}
+
+	first, err := quiz.Occurrences(d, ov, from, 1)
 	if err != nil {
 		return nil, err
 	}
 
-	next, ok, err := quiz.Next(d, ov, today, lookahead)
+	next, ok, err := quiz.Next(d, ov, from, lookahead)
 	if err != nil {
 		return nil, err
 	}

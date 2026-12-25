@@ -281,7 +281,7 @@ func seasonTop(h Home) elem.Node {
 		),
 		elem.Ol(attrs.Props{attrs.Class: "m-0 flex list-none flex-col gap-2 p-0"}, items...),
 		elem.P(attrs.Props{attrs.Class: "m-0 text-[15px] text-muted"},
-			elem.Text("Last quiz: "+LongDate(h.Latest)+" · "),
+			elem.Text("Latest scores: "+LongDate(h.Latest)+" · "),
 			elem.A(attrs.Props{attrs.Href: "/rounds/" + h.Latest, attrs.Class: boldClass}, elem.Text("Results of this quiz")),
 		),
 	)

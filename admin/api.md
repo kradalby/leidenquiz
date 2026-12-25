@@ -118,7 +118,7 @@ Name resolution for each team, in order:
    answers to.
 3. The name key equals a team's name key or an alias → that team. The key
    is the name with whitespace runs collapsed to one space and trimmed,
-   then Unicode NFC and case-folded: "dark horse" finds "Dark Horse" with
+   then Unicode NFC, case-folded and NFC again: "dark horse" finds "Dark Horse" with
    no `match`.
 4. Otherwise → error `unmatched_name`. The whole upload is refused.
 

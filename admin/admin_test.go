@@ -838,10 +838,6 @@ func TestScoresFormNewNightRounds(t *testing.T) {
 	page = f.get(t, "/admin/nights/2026-11-24").Body.String()
 	require.Contains(t, page, `id="show-rounds" max="30" min="5"`)
 	require.Contains(t, page, `<td class="p-1 px-2 text-right tabular-nums">25<`, "the total of round scores is shown")
-
-	_, rep := f.put(t, "2026-11-17", "", team{"config": team{"max_points": 500}, "teams": []team{newTeam("Big", 500, 500.5)}})
-	require.True(t, rep.Saved)
-	require.Contains(t, f.get(t, "/admin/nights/2026-11-17").Body.String(), `tabular-nums">1000.5<`, "as it may be typed back")
 	require.NotContains(t, page, `name="total0"`, "and not sent")
 	require.Contains(t, page, `action="/admin/nights/2026-11-24/scores#scores"`, "a redraw lands on the sheet")
 
@@ -850,8 +846,18 @@ func TestScoresFormNewNightRounds(t *testing.T) {
 	v.Set("r0-2", "Inf")
 	w = f.raw(t, http.MethodPost, "/admin/nights/2026-11-24/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
-	require.NotContains(t, w.Body.String(), "922")
-	require.Contains(t, w.Body.String(), `name="total0"`, "a total field instead")
+	require.Contains(t, w.Body.String(), "is not a score")
+
+	again := formFields(t, w.Body.String(), "/admin/nights/2026-11-24/scores")
+	require.True(t, again.Has("total0"), "a total field instead")
+	require.False(t, again.Has("sum0"))
+}
+
+func TestScoresFormLargeTotal(t *testing.T) {
+	f := newAdmin(t)
+	_, rep := f.put(t, "2026-11-17", "", team{"config": team{"max_points": 500}, "teams": []team{newTeam("Big", 500, 500.5)}})
+	require.True(t, rep.Saved)
+	require.Contains(t, f.get(t, "/admin/nights/2026-11-17").Body.String(), `tabular-nums">1000.5<`, "as it may be typed back")
 }
 
 // formFields reads the fields a browser would submit from the form whose
@@ -1059,7 +1065,7 @@ func TestScoresFormAnswersOnSheet(t *testing.T) {
 	_, after, _ = strings.Cut(w.Body.String(), `id="scores"`)
 	require.Contains(t, after, "Not saved yet.")
 
-	// Cancelled since: there is no sheet, so the answer is at the top.
+	// Cancelled since.
 	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-17/schedule", "schedule", url.Values{"cancelled": {"1"}}).Code)
 
 	v := row()
@@ -1295,7 +1301,7 @@ func TestScoresFormSuggestsAliases(t *testing.T) {
 	require.NotContains(t, page, `<option value="top 9 or nothing">`)
 }
 
-// A wrong type in a score names its row and round, like any bad score.
+// A name typed in the admin is one an upload could send.
 func TestTeamNamesMeetUploadRules(t *testing.T) {
 	f := newAdmin(t)
 	a := dbtest.Team(t, f.db, "A")

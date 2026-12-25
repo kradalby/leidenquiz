@@ -151,7 +151,7 @@ func results(rs []Placed, rounds int) elem.Node {
 		table,
 		elem.P(attrs.Props{attrs.Class: "m-0 text-sm text-muted", attrs.AriaHidden: "true"},
 			elem.Span(attrs.Props{attrs.Class: "rounded bg-red px-1.5 py-0.5 font-semibold whitespace-nowrap text-white"}, elem.Text("Red")),
-			elem.Text(" is a perfect round: the most it could score."),
+			elem.Text(" is a perfect round: the round's maximum or more."),
 		),
 	)
 }
