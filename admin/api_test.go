@@ -276,8 +276,13 @@ func TestAPIQlimasterFile(t *testing.T) {
 		t.(map[string]any)["match"] = team{"new": true}
 	}
 
-	body["version"] = f.version(t) // the file's own numeric one is replaced
-	w, rep := f.put(t, "2026-06-09", "", body)
+	// The dry run takes the file with its own numeric version.
+	require.IsType(t, 1.0, body["version"])
+	w, rep := f.put(t, "2026-06-09", "?dry_run=1", body)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	body["version"] = rep.Version
+	w, rep = f.put(t, "2026-06-09", "", body)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.True(t, rep.Saved)
 	require.Equal(t, int64(18), count(t, f, "2026-06-09"))
@@ -550,4 +555,21 @@ func TestAPIVersionRequired(t *testing.T) {
 	rows, err := f.db.ListNightResults(t.Context(), "2026-11-24")
 	require.NoError(t, err)
 	require.Equal(t, int64(60), rows[0].Tenths)
+}
+
+// Two equal fields would leave one of them out, unseen.
+func TestAPIRepeatedField(t *testing.T) {
+	f := newAdmin(t)
+
+	for field, body := range map[string]string{
+		"scores": `{"teams":[{"name":"A","scores":{"1":10},"scores":{"1":3},"match":{"new":true}}]}`,
+		"Scores": `{"teams":[{"name":"A","scores":{"1":10},"Scores":{"1":3},"match":{"new":true}}]}`,
+		"1":      `{"teams":[{"name":"A","scores":{"1":10,"1":3},"match":{"new":true}}]}`,
+		"2":      `{"config":{"round_max_points":{"2":15,"2":10}},"teams":[{"name":"A","scores":{"1":1,"2":3},"match":{"new":true}}]}`,
+		"teams":  `{"teams":[],"x":[{"a":1},{"a":1e999}],"teams":[{"name":"A","scores":{"1":3},"match":{"new":true}}]}`,
+	} {
+		w := f.raw(t, http.MethodPut, "/admin/api/nights/2026-11-24/results?dry_run=1", "application/json", strings.NewReader(body))
+		require.Equal(t, http.StatusBadRequest, w.Code, body)
+		require.JSONEq(t, `{"error":"repeated_field","field":"`+field+`"}`, w.Body.String())
+	}
 }

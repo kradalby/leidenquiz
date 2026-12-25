@@ -96,7 +96,8 @@ and, optionally, `tiebreak_team_id`:
 }
 ```
 
-Exactly one JSON document: anything after it is 400 `bad_json`.
+Exactly one JSON document: anything after it is 400 `bad_json`. No object may
+have a field twice, such as one round with two scores: 400 `repeated_field`.
 
 Name resolution for each team, in order:
 
@@ -125,8 +126,7 @@ Other rules:
   characters.
 - `scores` keys are round numbers from `"1"` to `"30"`, written plainly
   (`"03"` is refused). A missing key or `null` means unrecorded: leave a
-  blank cell's key out. A bad key is refused even with `null`, and so is a
-  round given twice. An explicit `0` means zero: keep it. At most one decimal; 0 to 1000. A row whose scores are all
+  blank cell's key out. A bad key is refused even with `null`. An explicit `0` means zero: keep it. At most one decimal; 0 to 1000. A row whose scores are all
   `null` has no scores. A score that is not a number (`"9"`), or `scores`
   that is not an object, is `bad_score` on its row.
 - `total` is allowed only without `scores` (totals-only archive rows), at
@@ -254,6 +254,7 @@ stop and tell the user.
 | 200  |                     | Dry run passed, or saved (`saved: true`, new `version`).                                   |
 | 400  | `bad_dry_run`       | The query is not one `dry_run` of `1`, `true`, `0` or `false`.                             |
 | 400  | `bad_json`          | Not one JSON document of this shape. A wrong type names its `field` path, without the row. |
+| 400  | `repeated_field`    | An object has the named `field` twice.                                                     |
 | 404  | `no_night`          | GET of a night that does not exist.                                                        |
 | 409  | `stale`             | `version` is not the current one. Dry-run again.                                           |
 | 413  | `too_large`         | The body is over 1 MiB.                                                                    |

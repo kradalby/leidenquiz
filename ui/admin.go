@@ -41,6 +41,8 @@ type AdminNightRow struct {
 type TeamChoice struct {
 	ID   int64
 	Name string
+	// Keys are the forms of a name it answers to.
+	Keys []string
 }
 
 // AdminNight is the night page's values.
@@ -71,7 +73,7 @@ type AdminNight struct {
 	// Prompt is the upload prompt with this night filled in; empty hides it.
 	Prompt string
 
-	// Version is the current one, for the tie form.
+	// Version is what the page shows, for the forms that act on it.
 	Version string
 
 	Scores AdminScores
@@ -104,6 +106,8 @@ type ScoreRow struct {
 	Players string
 	Rounds  []string
 	Total   string
+	// Spare is a row the page offered empty.
+	Spare bool
 	// Remove takes the row off the sheet on the next save.
 	Remove bool
 	// Problems are why a save was refused, shown under the row.
@@ -202,9 +206,18 @@ func submit(label string) elem.Node {
 // input on reload would put it beside a newer hidden version. The
 // handler checks name, so an empty or mangled body is refused instead of
 // clearing fields.
-func form(action, name string, children ...elem.Node) elem.Node {
+// A field with a list turns it on again, since Firefox shows no list without.
+//
+// version is what the page showed, for a handler that refuses an older one;
+// "" sends none.
+func form(action, name, version string, children ...elem.Node) elem.Node {
+	head := []elem.Node{hidden("form", name)}
+	if version != "" {
+		head = append(head, hidden("version", version))
+	}
+
 	return elem.Form(attrs.Props{attrs.Method: "post", attrs.Action: action, attrs.Autocomplete: "off", attrs.Class: "flex flex-col gap-4 rounded-2xl border-[1.5px] border-line bg-white p-5"},
-		append([]elem.Node{hidden("form", name)}, children...)...)
+		append(head, children...)...)
 }
 
 func section(title string, children ...elem.Node) elem.Node {
@@ -229,7 +242,7 @@ func AdminSettingsPage(site Site, s AdminSettings, flash, problem string) *elem.
 	}
 
 	return AdminPage(site, "Settings", flash, problem,
-		form("/admin/settings", "settings",
+		form("/admin/settings", "settings", "",
 			elem.Label(attrs.Props{attrs.For: "weekday", attrs.Class: "flex flex-col gap-1 text-sm font-medium"},
 				elem.Text("Quiz day"),
 				elem.Select(attrs.Props{attrs.Name: "weekday", attrs.ID: "weekday", attrs.Class: inputClass}, days...)),
@@ -316,7 +329,7 @@ type AdminTeam struct {
 
 // AdminTeamsPage renames teams, edits the spellings they answer to, and
 // merges two that are one.
-func AdminTeamsPage(site Site, teams []AdminTeam, flash, problem string) *elem.Element {
+func AdminTeamsPage(site Site, teams []AdminTeam, version, flash, problem string) *elem.Element {
 	names := make([]elem.Node, 0, len(teams))
 	items := make([]elem.Node, 0, len(teams))
 
@@ -334,7 +347,7 @@ func AdminTeamsPage(site Site, teams []AdminTeam, flash, problem string) *elem.E
 		for _, s := range t.Aliases {
 			spellings = append(spellings, elem.Li(nil,
 				elem.Form(attrs.Props{attrs.Method: "post", attrs.Action: base + "/unalias", attrs.Class: "flex flex-wrap items-center gap-3"},
-					hidden("form", "unalias"), hidden("spelling", s),
+					hidden("form", "unalias"), hidden("version", version), hidden("spelling", s),
 					elem.Span(nil, elem.Text(s)),
 					elem.Button(attrs.Props{attrs.Type: "submit", attrs.AriaLabel: "Remove " + s, attrs.Class: "min-h-11 px-3 text-ink underline"}, elem.Text("Remove")),
 				)))
@@ -342,26 +355,26 @@ func AdminTeamsPage(site Site, teams []AdminTeam, flash, problem string) *elem.E
 
 		var unused elem.Node = elem.None()
 		if t.Nights == 0 {
-			unused = form(base+"/delete", "delete", note("This team has no scores."), submit("Delete team"))
+			unused = form(base+"/delete", "delete", version, note("This team has no scores."), submit("Delete team"))
 		}
 
 		items = append(items, elem.Details(attrs.Props{attrs.Class: "rounded-2xl border-[1.5px] border-line bg-white p-5"},
 			elem.Summary(attrs.Props{attrs.Class: "min-h-11 cursor-pointer font-semibold"}, elem.Text(strings.Join(summary, " · "))),
 			elem.Div(attrs.Props{attrs.Class: "mt-4 flex flex-col gap-4"},
-				form(base+"/rename", "rename",
+				form(base+"/rename", "rename", version,
 					note("The old name stays as a spelling, so sheets that use it still match."),
 					field("Name", "name", t.Name, attrs.Props{attrs.ID: "name-" + id}),
 					submit("Rename"),
 				),
 				note("Other spellings that are this team. Case does not matter."),
 				elem.Ul(attrs.Props{attrs.Class: "m-0 list-none divide-y divide-line-soft p-0"}, spellings...),
-				form(base+"/alias", "alias",
+				form(base+"/alias", "alias", version,
 					field("New spelling", "spelling", "", attrs.Props{attrs.ID: "spelling-" + id}),
 					submit("Add spelling"),
 				),
-				form(base+"/merge", "merge",
+				form(base+"/merge", "merge", version,
 					note("For two teams that are really one: the other team's scores, spellings and tie-break wins move to "+t.Name+", and it is deleted."),
-					field("Name of the team to merge into this one", "from", "", attrs.Props{attrs.ID: "from-" + id, attrs.List: "team-names"}),
+					field("Name of the team to merge into this one", "from", "", attrs.Props{attrs.ID: "from-" + id, attrs.List: "team-names", attrs.Autocomplete: "on"}),
 					elem.Label(attrs.Props{attrs.For: "confirm-" + id, attrs.Class: "flex min-h-11 items-center gap-3 text-base"},
 						elem.Input(attrs.Props{attrs.Type: "checkbox", attrs.Name: "confirm", attrs.ID: "confirm-" + id, attrs.Value: "1", attrs.Class: "size-5"}),
 						elem.Text("Yes, merge it into "+t.Name+". This cannot be undone.")),
@@ -386,7 +399,7 @@ func AdminNightPage(site Site, n AdminNight, flash, problem string) *elem.Elemen
 	base := "/admin/nights/" + n.Date
 
 	body := []elem.Node{
-		section("Publish", form(base+"/publish", "publish", publishControls(n)...)),
+		section("Publish", form(base+"/publish", "publish", n.Version, publishControls(n)...)),
 	}
 
 	// Scores are for nights that were played.
@@ -407,7 +420,7 @@ func AdminNightPage(site Site, n AdminNight, flash, problem string) *elem.Elemen
 
 	body = append(body,
 		section("Schedule",
-			form(base+"/schedule", "schedule",
+			form(base+"/schedule", "schedule", "",
 				note("This shows on the front page before the night. Empty fields use the default: "+n.Defaults+"."),
 				field("Start time", "start", n.Start, attrs.Props{attrs.Type: "time"}),
 				field("Room", "room", n.Room, nil),
@@ -417,7 +430,7 @@ func AdminNightPage(site Site, n AdminNight, flash, problem string) *elem.Elemen
 			)),
 		section("Quizmaster and music round", musicForm(base, n)),
 		section("Where it was played",
-			form(base+"/played", "played",
+			form(base+"/played", "played", "",
 				note("Filled in on Publish when empty. Correct it here if the night was played somewhere else."),
 				field("Venue", "venue", n.PlayedVenue, attrs.Props{attrs.ID: "played-venue"}),
 				field("Room", "room", n.PlayedRoom, attrs.Props{attrs.ID: "played-room"}),
@@ -470,8 +483,7 @@ func tiebreak(base string, n AdminNight) elem.Node {
 		opts = append(opts, elem.Option(p, elem.Text(t.Name)))
 	}
 
-	return form(base+"/tiebreak", "tiebreak",
-		hidden("version", n.Version),
+	return form(base+"/tiebreak", "tiebreak", n.Version,
 		note("These teams have the same top score. Pick the team that won the tie-break question, or leave it unpicked and they all win."),
 		elem.Label(attrs.Props{attrs.For: "team", attrs.Class: "flex flex-col gap-1 text-sm font-medium"},
 			elem.Text("Winner"),
@@ -537,7 +549,7 @@ func scoresForm(base string, s AdminScores) elem.Node {
 		}
 
 		cells := append(make([]elem.Node, 0, cols),
-			input("name"+n, r.Name, label+" name", inputClass+" min-w-40", attrs.Props{attrs.List: "team-names"}),
+			input("name"+n, r.Name, label+" name", inputClass+" min-w-40", attrs.Props{attrs.List: "team-names", attrs.Autocomplete: "on"}),
 			elem.Td(attrs.Props{attrs.Class: "p-1"}, elem.Select(attrs.Props{attrs.Name: "team" + n, attrs.AriaLabel: label + " team", attrs.Class: inputClass + " min-w-40"}, opts...)),
 			input("players"+n, r.Players, label+" players", cellClass, attrs.Props{inputMode: "numeric"}),
 		)
@@ -595,7 +607,7 @@ func scoresForm(base string, s AdminScores) elem.Node {
 
 	// #scores: a redraw, by Show or by Enter in a cell, lands back on the
 	// sheet instead of the top of the page.
-	return form(base+"/scores#scores", "scores",
+	return form(base+"/scores#scores", "scores", s.Version,
 		elem.Div(attrs.Props{attrs.ID: "scores", attrs.Class: "flex flex-col gap-4"}, append(top,
 			elem.Div(attrs.Props{attrs.Class: "flex flex-wrap items-end gap-3"},
 				field("Rounds", "show-rounds", strconv.Itoa(len(s.Caps)),
@@ -611,7 +623,7 @@ func scoresForm(base string, s AdminScores) elem.Node {
 			"Tick Remove to take a team off the night. Give round scores or a total, not both. "+
 			"A row's total of its rounds is updated by Show or Save; to give a total instead, clear its rounds and press Show. "+
 			"To drop the last round, clear its maximum and scores and save."),
-		hidden("version", s.Version),
+		hidden("filled", strconv.Itoa(len(s.Rows))),
 		hidden("rows", strconv.Itoa(shown)),
 		hidden("rounds", strconv.Itoa(len(s.Caps))),
 		elem.Div(attrs.Props{attrs.Class: "overflow-x-auto"},
@@ -629,15 +641,15 @@ func roundSum(rounds []string) (string, bool) {
 	seen := false
 
 	for _, v := range rounds {
-		v = strings.TrimSpace(v)
-		if v == "" {
+		if strings.TrimSpace(v) == "" {
 			continue
 		}
 
 		// Only what a save could take.
-		f, err := strconv.ParseFloat(strings.Replace(v, ",", ".", 1), 64)
-		t, ok := quiz.Tenths(f, quiz.MaxPoints)
-		if err != nil || !ok {
+		p, ok := quiz.ParsePoints(v)
+		t, fine := quiz.Tenths(p, quiz.MaxPoints)
+
+		if !ok || !fine {
 			return "", false
 		}
 
@@ -659,7 +671,7 @@ func musicForm(base string, n AdminNight) elem.Node {
 		))
 	}
 
-	return form(base+"/info", "info",
+	return form(base+"/info", "info", "",
 		field("Quizmaster", "quizmaster", n.Quizmaster, nil),
 		field("Music theme", "theme", n.Theme, nil),
 		field("Playlist link", "playlist", n.Playlist, attrs.Props{attrs.Type: "url"}),
@@ -672,14 +684,14 @@ func musicForm(base string, n AdminNight) elem.Node {
 func deleteForms(base string, n AdminNight) []elem.Node {
 	out := []elem.Node{}
 	if n.Teams > 0 {
-		out = append(out, form(base+"/delete-results", "delete-results",
+		out = append(out, form(base+"/delete-results", "delete-results", n.Version,
 			note("Removes the "+plural(n.Teams, "team's score", "teams' scores")+" of this night. An upload can add them again."),
 			check("Yes, delete the scores", "confirm", false),
 			submit("Delete scores"),
 		))
 	}
 
-	return append(out, form(base+"/delete", "delete",
+	return append(out, form(base+"/delete", "delete", n.Version,
 		note("Removes the night with its scores, music and schedule."),
 		check("Yes, delete this night", "confirm-night", false),
 		submit("Delete night"),

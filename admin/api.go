@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	_ "embed"
@@ -337,11 +338,14 @@ type apiTeam struct {
 	LastPlayed string   `json:"last_played"`
 }
 
-// listTeams is every team with its aliases and how often it played.
-func (a *Admin) listTeams(ctx context.Context) ([]apiTeam, error) {
-	var out []apiTeam
+// listTeams is every team with its aliases and how often it played, and the
+// version they were read at.
+func (a *Admin) listTeams(ctx context.Context) (out []apiTeam, version string, err error) {
+	err = a.db.Read(ctx, func(q *dbsqlc.Queries) error {
+		if version, err = q.GetVersion(ctx); err != nil {
+			return err
+		}
 
-	err := a.db.Read(ctx, func(q *dbsqlc.Queries) error {
 		teams, err := q.ListTeams(ctx)
 		if err != nil {
 			return err
@@ -380,11 +384,11 @@ func (a *Admin) listTeams(ctx context.Context) ([]apiTeam, error) {
 		return nil
 	})
 
-	return out, err
+	return out, version, err
 }
 
 func (a *Admin) apiTeams(w http.ResponseWriter, r *http.Request) {
-	out, err := a.listTeams(r.Context())
+	out, _, err := a.listTeams(r.Context())
 	if err != nil {
 		a.fail(w, r, err)
 
@@ -515,6 +519,38 @@ func dryRun(raw string) (bool, error) {
 	return false, errDryRun
 }
 
+// repeatedField is a field some object in dec's next value has twice, by the
+// decoder's own case-blind rule. The value must be valid JSON.
+func repeatedField(dec *json.Decoder) (string, bool) {
+	open, _ := dec.Token()
+	if open != json.Delim('{') && open != json.Delim('[') {
+		return "", false
+	}
+
+	seen := map[string]bool{}
+
+	for dec.More() {
+		if open == json.Delim('{') {
+			t, _ := dec.Token()
+			name, _ := t.(string)
+
+			if seen[quiz.Key(name)] {
+				return name, true
+			}
+
+			seen[quiz.Key(name)] = true
+		}
+
+		if name, ok := repeatedField(dec); ok {
+			return name, true
+		}
+	}
+
+	_, _ = dec.Token() // the closing one
+
+	return "", false
+}
+
 // maxUpload bounds an upload body: quiz.MaxTeams rows of quiz.MaxRounds fit
 // well inside it.
 const maxUpload = 1 << 20
@@ -551,6 +587,18 @@ func (a *Admin) putResults(w http.ResponseWriter, r *http.Request) {
 	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxUpload))
 	if err == nil {
 		err = json.Unmarshal(b, &body)
+	}
+
+	// The decoder keeps the last of two equal fields, unseen.
+	if err == nil {
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.UseNumber()
+
+		if field, ok := repeatedField(dec); ok {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "repeated_field", "field": field})
+
+			return
+		}
 	}
 
 	var tooBig *http.MaxBytesError

@@ -92,7 +92,46 @@ func (f *fixture) post(t *testing.T, target, form string, v url.Values, headers 
 
 	v.Set("form", form)
 
+	// As the page just opened sends it.
+	if !v.Has("version") {
+		v.Set("version", f.version(t))
+	}
+
+	if form == "scores" {
+		fillSheet(v)
+	}
+
 	return f.raw(t, http.MethodPost, target, "application/x-www-form-urlencoded", strings.NewReader(v.Encode()), headers...)
+}
+
+// fillSheet adds the fields a sheet always has, empty when not in v.
+func fillSheet(v url.Values) {
+	rows, _ := strconv.Atoi(v.Get("rows"))
+	rounds, _ := strconv.Atoi(v.Get("rounds"))
+
+	names := []string{"filled"}
+	for k := 1; k <= rounds; k++ {
+		names = append(names, "cap-"+strconv.Itoa(k))
+	}
+
+	for i := range rows {
+		n := strconv.Itoa(i)
+
+		names = append(names, "name"+n, "team"+n, "players"+n)
+		for k := 1; k <= rounds; k++ {
+			names = append(names, "r"+n+"-"+strconv.Itoa(k))
+		}
+	}
+
+	for _, name := range names {
+		if !v.Has(name) {
+			v.Set(name, "")
+		}
+	}
+
+	if v.Get("filled") == "" {
+		v.Set("filled", "0")
+	}
 }
 
 // version is the current one, as a dry run or the scores page gets it.
@@ -502,6 +541,10 @@ func TestWritesReachPublicPages(t *testing.T) {
 		return w
 	}
 	post := func(target string, v url.Values) int {
+		version, err := d.GetVersion(t.Context())
+		require.NoError(t, err)
+		v.Set("version", version)
+
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, target, strings.NewReader(v.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		w := httptest.NewRecorder()
@@ -650,6 +693,8 @@ func TestScoresFormLargest(t *testing.T) {
 			v.Set("r"+n+"-"+strconv.Itoa(k), "999.5")
 		}
 	}
+
+	fillSheet(v)
 
 	w := f.raw(t, http.MethodPost, "/admin/nights/2026-11-24/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
 	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
@@ -1095,10 +1140,6 @@ func TestEditsStaleDryRuns(t *testing.T) {
 	}
 	for _, e := range edits {
 		before := f.version(t)
-		if e.form == "tiebreak" {
-			e.v.Set("version", before)
-		}
-
 		require.Equal(t, http.StatusSeeOther, f.post(t, e.path, e.form, e.v).Code, e.form)
 		require.NotEqual(t, before, f.version(t), e.form)
 	}
@@ -1266,7 +1307,32 @@ func TestScoresFormNeverDropsRows(t *testing.T) {
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
 	require.Contains(t, w.Body.String(), "Row 2: The name is empty.")
 
-	require.Equal(t, http.StatusUnprocessableEntity, send(func(v url.Values) { v.Del("name1") }).Code)
+	// Nor does emptying the whole row.
+	w = send(func(v url.Values) {
+		for name := range v {
+			if strings.HasSuffix(name, "1") && !strings.HasPrefix(name, "cap") {
+				v.Set(name, "")
+			}
+		}
+	})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "Row 2: The name is empty.")
+
+	// A field lost on the way makes the form unreadable, to save or to show.
+	for _, show := range []string{"", "1"} {
+		w = send(func(v url.Values) {
+			v.Set("show", show)
+
+			for name := range v {
+				if name == "name4" || name == "team4" || name == "players4" || name == "total4" {
+					v.Del(name)
+				}
+			}
+		})
+		require.Equal(t, http.StatusBadRequest, w.Code)
+	}
+
+	require.Contains(t, page, `name="remove1" type="checkbox"`)
 	require.Equal(t, int64(2), count(t, f, "2026-11-24"))
 
 	w = send(func(v url.Values) { v.Set("remove1", "1") })
@@ -1292,4 +1358,100 @@ func TestScoresFormSuggestsUnusedAlias(t *testing.T) {
 	a := dbtest.Team(t, f.db, "Alpha")
 	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(a, "alias"), "alias", url.Values{"spelling": {"Bravo"}}).Code)
 	require.Contains(t, f.get(t, "/admin/nights/2026-11-24").Body.String(), `<option value="bravo">`)
+}
+
+// What was confirmed on an old page is not done to what came after.
+func TestOldPagesDoNotAct(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 5})
+	dbtest.Night(t, f.db, "2026-11-17", false, dbtest.Score{Team: "B", Points: 5})
+	a := dbtest.Team(t, f.db, "A")
+
+	night, teams := f.get(t, "/admin/nights/2026-11-24").Body.String(), f.get(t, "/admin/teams").Body.String()
+	_, rep := f.put(t, "2026-11-24", "", team{"teams": []team{newTeam("C", 9)}})
+	require.True(t, rep.Saved)
+
+	for _, tt := range []struct{ page, path, box string }{
+		{night, "/admin/nights/2026-11-24/publish", "finished"},
+		{night, "/admin/nights/2026-11-24/delete-results", "confirm"},
+		{night, "/admin/nights/2026-11-24/delete", "confirm-night"},
+		{teams, teamPath(a, "merge"), "confirm"},
+		{teams, teamPath(a, "rename"), ""},
+	} {
+		v := formFields(t, tt.page, tt.path)
+		v.Set(tt.box, "1")
+
+		if v.Has("from") {
+			v.Set("from", "B")
+		}
+
+		w := f.raw(t, http.MethodPost, tt.path, "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+		require.Equal(t, http.StatusUnprocessableEntity, w.Code, tt.path)
+		require.Contains(t, w.Body.String(), "changed elsewhere", tt.path)
+	}
+
+	require.Equal(t, rep.Version, f.version(t), "nothing was written")
+
+	// Typed text is never refused for it.
+	w := f.raw(t, http.MethodPost, "/admin/nights/2026-11-24/info", "application/x-www-form-urlencoded",
+		strings.NewReader(formFields(t, night, "/admin/nights/2026-11-24/info").Encode()))
+	require.Equal(t, http.StatusSeeOther, w.Code)
+}
+
+// A redrawn sheet hides what is stored, so its page is no newer than it.
+func TestScoresFormShowKeepsPageOld(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 5})
+
+	const night = "/admin/nights/2026-11-24"
+
+	v := formFields(t, f.get(t, night).Body.String(), night+"/scores")
+	_, rep := f.put(t, "2026-11-24", "", team{"teams": []team{known("A", 9)}})
+	require.True(t, rep.Saved)
+
+	v.Set("show", "1")
+	shown := f.raw(t, http.MethodPost, night+"/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode())).Body.String()
+	w := f.raw(t, http.MethodPost, night+"/publish", "application/x-www-form-urlencoded", strings.NewReader(formFields(t, shown, night+"/publish").Encode()))
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+}
+
+// A stale sheet says which team a name matches now, and any change in it.
+func TestScoresFormStaleMatch(t *testing.T) {
+	f := newAdmin(t)
+	alpha, beta := dbtest.Team(t, f.db, "Alpha"), dbtest.Team(t, f.db, "Beta")
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(alpha, "alias"), "alias", url.Values{"spelling": {"Red"}}).Code)
+
+	old := url.Values{"version": {f.version(t)}, "rows": {"1"}, "rounds": {"1"}, "name0": {"Red"}, "r0-1": {"9"}}
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(alpha, "unalias"), "unalias", url.Values{"spelling": {"red"}}).Code)
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(beta, "alias"), "alias", url.Values{"spelling": {"Red"}}).Code)
+
+	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", old)
+	require.Contains(t, w.Body.String(), "not stored: Red (Beta).")
+
+	_, rep := f.put(t, "2026-11-24", "", team{"teams": []team{known(" Red ", 9)}})
+	require.True(t, rep.Saved)
+
+	old.Set("version", "old")
+	w = f.post(t, "/admin/nights/2026-11-24/scores", "scores", old)
+	require.Contains(t, html.UnescapeString(w.Body.String()), `Stored now: name: " Red ".`)
+}
+
+// A message counts rows as the redrawn sheet does, and Show totals only what
+// Save takes.
+func TestScoresFormRowNumbers(t *testing.T) {
+	f := newAdmin(t)
+	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{"rows": {"3"}, "rounds": {"1"}, "name0": {"A"}, "r0-1": {"1e1"}, "total2": {"x"}, "show": {"1"}})
+	require.Contains(t, w.Body.String(), `name="total0"`, "1e1 is no score")
+
+	w = f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{"rows": {"3"}, "rounds": {"1"}, "name0": {"A"}, "r0-1": {"1"}, "total2": {"x"}})
+	require.Contains(t, html.UnescapeString(w.Body.String()), `Row 2, total: "x" is not a score.`)
+}
+
+// A browser that refills old cells on reload would pair them with a newer
+// version.
+func TestFormsAreNotRefilled(t *testing.T) {
+	f := newAdmin(t)
+	page := f.get(t, "/admin/nights/2026-11-24").Body.String()
+	require.Equal(t, strings.Count(page, "<form "), strings.Count(page, `autocomplete="off"`))
 }
