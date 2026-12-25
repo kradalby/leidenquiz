@@ -32,6 +32,17 @@ func (q *Queries) CountResults(ctx context.Context, date string) (int64, error) 
 	return count, err
 }
 
+const countTeamResults = `-- name: CountTeamResults :one
+SELECT count(*) FROM results WHERE team_id = ?
+`
+
+func (q *Queries) CountTeamResults(ctx context.Context, teamID int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countTeamResults, teamID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createTeam = `-- name: CreateTeam :one
 INSERT INTO teams (name, name_key) VALUES (?, ?) RETURNING id
 `
