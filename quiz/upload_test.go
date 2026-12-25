@@ -297,6 +297,10 @@ func TestPlanCaps(t *testing.T) {
 	_, caps, _ = Plan(up, []KnownTeam{darkHorse}, []int64{120, 120, 120})
 	require.Equal(t, []int64{120, 120, 120}, caps)
 
+	// A round more than is stored gets the usual maximum.
+	_, caps, _ = Plan(up, []KnownTeam{darkHorse}, []int64{120})
+	require.Equal(t, []int64{120, 100}, caps)
+
 	up.Config = &Config{Rounds: 3, MaxPoints: 15}
 	_, caps, _ = Plan(up, []KnownTeam{darkHorse}, []int64{120})
 	require.Equal(t, []int64{150, 150, 150}, caps)

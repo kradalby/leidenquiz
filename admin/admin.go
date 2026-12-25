@@ -1422,7 +1422,7 @@ func compareStored(stored ui.AdminScores, sheet *ui.AdminScores) []string {
 	}
 
 	if len(removed) > 0 {
-		notes = append(notes, "Stored but not on your sheet, so saving removes: "+strings.Join(removed, "; ")+".")
+		notes = append(notes, "Stored but not on your sheet, so saving removes them unless you add them: "+strings.Join(removed, "; ")+".")
 	}
 
 	if len(added) > 0 {

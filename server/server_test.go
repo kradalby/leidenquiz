@@ -135,7 +135,6 @@ func TestRoundBreakdown(t *testing.T) {
 
 	b := body(t, get(t, h, "/rounds/2026-11-24"))
 	require.Equal(t, 2, strings.Count(b, `title="Perfect round"`), "against each round's own maximum")
-	require.Contains(t, b, "is a perfect round", "the legend")
 	require.Contains(t, b, `<abbr title="Round 8">R8</abbr>`)
 	require.Contains(t, body(t, get(t, h, "/")), `href="/rounds/2026-11-24"`)
 	require.NotContains(t, body(t, get(t, h, "/rounds/2026-11-17")), "<abbr", "no rounds, no round columns")
@@ -211,11 +210,14 @@ func TestNextAfterPublishClockChange(t *testing.T) {
 // 11 out of 10 is perfect too.
 func TestRoundOverMaximum(t *testing.T) {
 	d := dbtest.Open(t)
-	dbtest.Night(t, d, "2026-11-24", true, dbtest.Score{Team: "Alpha", Points: 20, Rounds: []float64{11, 9}})
+	dbtest.Night(t, d, "2026-11-24", true,
+		dbtest.Score{Team: "Alpha", Points: 20, Rounds: []float64{11, 9}}, dbtest.Score{Team: "Beta", Points: 17, Rounds: []float64{9, 8}})
 	require.NoError(t, d.SetRoundCaps(t.Context(), dbsqlc.SetRoundCapsParams{RoundCaps: sql.NullString{String: "[100,100]", Valid: true}, Date: "2026-11-24"}))
 	_, h := newServer(t, d)
 
-	require.Equal(t, 1, strings.Count(body(t, get(t, h, "/rounds/2026-11-24")), `title="Perfect round"`))
+	b := body(t, get(t, h, "/rounds/2026-11-24"))
+	require.Equal(t, 1, strings.Count(b, `title="Perfect round"`))
+	require.Contains(t, b, "is a perfect round", "the legend, also when the last team has none")
 }
 
 func TestTiedNights(t *testing.T) {

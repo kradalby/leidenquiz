@@ -1049,7 +1049,7 @@ func TestScoresFormStaleShowsStored(t *testing.T) {
 	page := html.UnescapeString(w.Body.String())
 	require.Contains(t, page, "Stored now: round 1: 9.")
 	require.Equal(t, 1, strings.Count(page, "Stored now:"), "B is the same")
-	require.Contains(t, page, "saving removes: C (round 1: 2, round 2: 2).")
+	require.Contains(t, page, "saving removes them unless you add them: C (round 1: 2, round 2: 2).")
 	require.Contains(t, page, "not stored: Gone.")
 	require.Contains(t, page, "Stored maximum now: round 2: 12.")
 
@@ -1425,7 +1425,7 @@ func TestScoresFormMergedPick(t *testing.T) {
 
 	w := send(page)
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
-	require.Contains(t, w.Body.String(), "saving removes: Beta (Gamma) (round 1: ")
+	require.Contains(t, w.Body.String(), "saving removes them unless you add them: Beta (Gamma) (round 1: ")
 	require.Contains(t, w.Body.String(), "Merged or deleted: pick again")
 
 	w = send(w.Body.String())
@@ -1948,7 +1948,7 @@ func TestScoresFormStaleMatch(t *testing.T) {
 	w = f.post(t, "/admin/nights/2026-11-24/scores", "scores", taken)
 	require.Contains(t, html.UnescapeString(w.Body.String()), "Not a new team: the name is Beta's now.")
 	require.NotContains(t, w.Body.String(), "is the same as what is stored")
-	require.Contains(t, w.Body.String(), "saving removes: Red (Beta) (round 1: 9)", "it does once the name is changed")
+	require.Contains(t, w.Body.String(), "saving removes them unless you add them: Red (Beta) (round 1: 9)", "it does if the name is changed")
 
 	_, rep = f.put(t, "2026-11-24", "", team{"teams": []team{known(" Red ", 9)}})
 	require.True(t, rep.Saved)
