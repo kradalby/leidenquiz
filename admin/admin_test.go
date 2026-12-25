@@ -346,7 +346,7 @@ func TestSettingsLongest(t *testing.T) {
 
 func TestSavePrompt(t *testing.T) {
 	tests := map[string]struct{ typed, stored string }{
-		"multiline": {"Read {base}/admin/api.\r\n\r\nScores for {date}.", "Read {base}/admin/api.\n\nScores for {date}."},
+		"multiline": {"Read {base}/admin/api.\r\n\r\n\tScores for {date}.", "Read {base}/admin/api.\n\n\tScores for {date}."},
 		"empty":     {"", ""},
 	}
 	for name, tt := range tests {
@@ -410,6 +410,7 @@ func TestSettingsRefusesBadInput(t *testing.T) {
 		"no venue":          func(v url.Values) { v.Set("venue", " ") },
 		"day 7":             func(v url.Values) { v.Set("weekday", "7") },
 		"long note":         func(v url.Values) { v.Set("arrive", strings.Repeat("x", maxText+1)) },
+		"broken prompt":     func(v url.Values) { v.Set("upload_prompt", "Go\xff") },
 		"control in prompt": func(v url.Values) { v.Set("upload_prompt", "Go\x07") },
 	}
 	for name, change := range tests {
@@ -826,11 +827,15 @@ func TestScoresFormLargest(t *testing.T) {
 
 // A new night shows eight rounds to start with, but saves only those used.
 func TestScoresFormNewNightRounds(t *testing.T) {
+	const night = "/admin/nights/2026-11-24"
+
 	f := newAdmin(t)
 
 	page := f.get(t, "/admin/nights/2026-11-24").Body.String()
 	require.Contains(t, page, `name="r0-8"`)
 	require.Contains(t, page, `id="show-rounds" max="30" min="0"`)
+	require.NotContains(t, page, "Merged or deleted", "only for a team that is gone")
+	require.NotContains(t, page, night+`/delete"`, "nothing to delete yet")
 
 	v := formFields(t, page, "/admin/nights/2026-11-24/scores")
 	v.Set("name0", "A")
@@ -850,16 +855,19 @@ func TestScoresFormNewNightRounds(t *testing.T) {
 	require.NotContains(t, page, `name="total0"`, "and not sent")
 	require.Contains(t, page, `action="/admin/nights/2026-11-24/scores#scores"`, "a redraw lands on the sheet")
 
-	// A cell no save takes gives no total, not garbage.
-	v = formFields(t, page, "/admin/nights/2026-11-24/scores")
-	v.Set("r0-2", "Inf")
-	w = f.raw(t, http.MethodPost, "/admin/nights/2026-11-24/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
-	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
-	require.Contains(t, w.Body.String(), "is not a score")
+	require.Contains(t, page, night+`/delete"`)
 
-	again := formFields(t, w.Body.String(), "/admin/nights/2026-11-24/scores")
-	require.True(t, again.Has("total0"), "a total field instead")
-	require.False(t, again.Has("sum0"))
+	// A cell no save takes gives no total, not garbage.
+	for _, typed := range []string{"Inf", "99999"} {
+		v = formFields(t, page, night+"/scores")
+		v.Set("r0-2", typed)
+		w = f.raw(t, http.MethodPost, night+"/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+		require.Equal(t, http.StatusUnprocessableEntity, w.Code, typed)
+
+		again := formFields(t, w.Body.String(), night+"/scores")
+		require.True(t, again.Has("total0"), "a total field instead")
+		require.False(t, again.Has("sum0"))
+	}
 }
 
 func TestScoresFormLargeTotal(t *testing.T) {
@@ -977,6 +985,7 @@ func TestScoresFormProblems(t *testing.T) {
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
 	require.Contains(t, w.Body.String(), "Row 2: No team has this name", "shown beside its row")
 	require.Contains(t, w.Body.String(), `value="Nobody"`, "typed rows stay")
+	require.NotContains(t, w.Body.String(), notPlayed)
 	require.Zero(t, f.changed)
 
 	rows, err := f.db.ListNightResults(t.Context(), "2026-11-24")
@@ -1153,6 +1162,12 @@ func TestRenameKeepsAlias(t *testing.T) {
 
 	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(id, "rename"), "rename", url.Values{"name": {"Quizzly Bears"}}).Code)
 	require.Equal(t, map[string]int64{"quizzly bears united": id}, aliases(t, f), "an alias that becomes the name is dropped")
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(id, "rename"), "rename", url.Values{"name": {"QUIZZLY Bears"}}).Code)
+	team, err = f.db.GetTeamByKey(t.Context(), "quizzly bears")
+	require.NoError(t, err)
+	require.Equal(t, "QUIZZLY Bears", team.Name, "its own name in other letters")
+	require.Equal(t, map[string]int64{"quizzly bears united": id}, aliases(t, f))
 }
 
 func TestRenameCollision(t *testing.T) {
@@ -1665,12 +1680,37 @@ func TestScoresFormCancelledNight(t *testing.T) {
 		sheet.Set("name0", "Typed")
 		w := f.post(t, night+"/scores", "scores", sheet)
 		require.Equal(t, code, w.Code)
-		require.Contains(t, w.Body.String(), "a cancelled night none")
+		require.Equal(t, 1, strings.Count(w.Body.String(), notPlayed))
 		require.NotContains(t, w.Body.String(), `data-copy="prompt"`)
 		require.Equal(t, "Typed", formFields(t, w.Body.String(), night+"/scores").Get("name0"))
 	}
 
 	require.Zero(t, count(t, f, "2026-11-24"))
+
+	const future = "/admin/nights/2099-11-24"
+
+	w := f.post(t, future+"/scores", "scores", formFields(t, page, night+"/scores", "show"))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, 1, strings.Count(w.Body.String(), notPlayed))
+}
+
+// A new team on a stale sheet is only that: not taken, not "the same".
+func TestScoresFormStaleNewTeam(t *testing.T) {
+	const night = "/admin/nights/2026-11-24"
+
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "Alpha", Points: 7})
+	sheet := formFields(t, f.get(t, night).Body.String(), night+"/scores")
+	sheet.Set("version", "old")
+	sheet.Set("name1", "Fresh")
+	sheet.Set("team1", "new")
+	sheet.Set("total1", "5")
+
+	page := f.post(t, night+"/scores", "scores", sheet).Body.String()
+	require.Contains(t, page, "On your sheet but not stored: Fresh.")
+	require.NotContains(t, page, "Merged or deleted")
+	require.NotContains(t, page, "Not a new team")
+	require.NotContains(t, page, "is the same as what is stored")
 }
 
 // Two rows of one team are not the same as its one stored row.
@@ -1750,6 +1790,11 @@ func TestScoresFormTypedTotalIsExact(t *testing.T) {
 	f := newAdmin(t)
 	dbtest.Team(t, f.db, "A")
 
+	// Next to round scores it is refused, and stays on the sheet.
+	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{"rows": {"1"}, "rounds": {"1"}, "name0": {"A"}, "r0-1": {"5"}, "total0": {"7"}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Equal(t, "7", formFields(t, w.Body.String(), "/admin/nights/2026-11-24/scores").Get("total0"))
+
 	for _, total := range []string{"999.999999999999", "7.60000000000000001", "1000.00000000000000001", "7.55"} {
 		w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{"rows": {"1"}, "rounds": {"0"}, "name0": {"A"}, "total0": {total}})
 		require.Equal(t, http.StatusUnprocessableEntity, w.Code, total)
@@ -1828,6 +1873,7 @@ func TestScoresFormIncomplete(t *testing.T) {
 	for name, change := range map[string]func(v url.Values){
 		"rows":       func(v url.Values) { v.Set("rows", "0"); v.Set("filled", "0") },
 		"rounds":     func(v url.Values) { v.Set("rounds", "1") },
+		"minus":      func(v url.Values) { v.Set("filled", "-1") },
 		"rounds gap": func(v url.Values) { v.Set("rounds", "1"); v.Del("cap-2") },
 		"far row":    func(v url.Values) { v.Set("name40", "B") },
 		"twice":      func(v url.Values) { v.Add("r0-2", "8") },
@@ -1886,6 +1932,7 @@ func TestScoresFormStaleMatch(t *testing.T) {
 		w = f.post(t, "/admin/nights/2026-11-24/scores", "scores", row)
 		require.Contains(t, w.Body.String(), "changed elsewhere")
 		require.NotContains(t, w.Body.String(), "Matches Beta now.")
+		require.NotContains(t, w.Body.String(), "Not a new team")
 	}
 
 	taken := maps.Clone(old)

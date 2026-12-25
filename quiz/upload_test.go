@@ -207,6 +207,7 @@ func TestPlanBounds(t *testing.T) {
 	}{
 		{"negative rounds", &Config{Rounds: -1}, UploadTeam{Name: "Dark Horse", Total: f(5)}, []Problem{{Code: "bad_config"}}, nil},
 		{"too many rounds", &Config{Rounds: MaxRounds + 1}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
+		{"bad rounds, good cap", &Config{Rounds: -1, RoundMaxPoints: map[string]Number{"1": 10}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
 		{"max rounds", &Config{Rounds: MaxRounds}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, nil},
 		{"huge cap", &Config{MaxPoints: MaxPoints + 1}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
 		{"huge questions", &Config{QuestionsPerRound: MaxPoints + 1}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
@@ -226,6 +227,7 @@ func TestPlanBounds(t *testing.T) {
 		{"padded cap key", &Config{RoundMaxPoints: map[string]Number{"03": 12}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
 		{"far cap key", &Config{RoundMaxPoints: map[string]Number{"31": 12}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
 		{"cap past the rounds", &Config{Rounds: 8, RoundMaxPoints: map[string]Number{"9": 10}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config", Round: 9}}, nil},
+		{"first of the caps past the rounds", &Config{RoundMaxPoints: map[string]Number{"2": 10, "3": 10, "4": 10, "5": 10, "6": 10, "7": 10, "8": 10, "9": 10}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config", Round: 2}}, nil},
 		{"cap past the scored rounds", &Config{RoundMaxPoints: map[string]Number{"2": 10}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config", Round: 2}}, nil},
 		{"unset cap past the rounds", &Config{Rounds: 1, RoundMaxPoints: map[string]Number{"2": 0}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, []int64{100}},
 		{"almost one decimal", nil, UploadTeam{Name: "Dark Horse", Scores: scores(7.60000001)}, []Problem{{Row: 1, Code: "bad_score", Round: 1}}, nil},

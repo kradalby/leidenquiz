@@ -140,6 +140,20 @@ func TestRoundBreakdown(t *testing.T) {
 	require.NotContains(t, body(t, get(t, h, "/rounds/2026-11-17")), "<abbr", "no rounds, no round columns")
 }
 
+// A round nobody wrote down is a dash, not a zero.
+func TestRoundUnrecorded(t *testing.T) {
+	d := dbtest.Open(t)
+	dbtest.Night(t, d, "2026-11-24", true)
+	require.NoError(t, d.InsertResult(t.Context(), dbsqlc.InsertResultParams{
+		Date: "2026-11-24", TeamID: dbtest.Team(t, d, "A"), Tenths: 90, Rounds: sql.NullString{String: "[90,null]", Valid: true}, RawName: "A",
+	}))
+
+	_, h := newServer(t, d)
+	w := get(t, h, "/rounds/2026-11-24")
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Contains(t, body(t, w), ">–<")
+}
+
 // A quiz published on its own night is the last one, not the next.
 func TestNextAfterPublish(t *testing.T) {
 	for name, tt := range map[string]struct {
