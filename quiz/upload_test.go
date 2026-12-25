@@ -94,7 +94,7 @@ func TestPlanNew(t *testing.T) {
 }
 
 func TestPlanNewDisplayName(t *testing.T) {
-	lines, problems := plan(t, nil, UploadTeam{Name: "geen  idee", Scores: scores(5), Match: &Match{New: true, Name: "Geen Idee"}})
+	lines, problems := plan(t, nil, UploadTeam{Name: "geen  idee", Scores: scores(5), Match: &Match{New: true, Name: "Geen Idee", Remember: true}})
 	require.Empty(t, problems)
 	require.Equal(t, "geen  idee", lines[0].Name, "the row keeps the spelling as sent")
 	require.Equal(t, "Geen Idee", lines[0].Team)
@@ -464,4 +464,35 @@ func TestSpaced(t *testing.T) {
 	l, _, problems := Plan(Upload{Teams: []UploadTeam{{Name: "geen idee", Match: &Match{New: true, Name: " Geen   Idee "}, Scores: Scores{"1": 1}}}}, nil, nil)
 	require.Empty(t, problems)
 	require.Equal(t, "Geen Idee", l[0].Team)
+}
+
+func TestPlanRepeatedRound(t *testing.T) {
+	var u Upload
+	require.NoError(t, json.Unmarshal([]byte(`{"teams":[{"name":"A","match":{"new":true},"scores":{"1":null,"1":2}}]}`), &u))
+	_, _, problems := Plan(u, nil, nil)
+	require.Equal(t, []Problem{{Row: 1, Code: "bad_score", Round: 1}}, problems)
+}
+
+// The decoder turns broken bytes into U+FFFD; a team must not be called so.
+func TestPlanBrokenBytes(t *testing.T) {
+	var u Upload
+	require.NoError(t, json.Unmarshal([]byte("{\"teams\":[{\"name\":\"caf\xe9\",\"match\":{\"new\":true},\"scores\":{\"1\":2}}]}"), &u))
+	_, _, problems := Plan(u, nil, nil)
+	require.Equal(t, "bad_name", problems[0].Code)
+}
+
+func TestTenths(t *testing.T) {
+	for _, f := range []float64{1e-12, 7.60000000001, 7.55, -1, 1000.1} {
+		_, ok := Tenths(f, MaxPoints)
+		require.False(t, ok, f)
+	}
+
+	sum := 0.0
+	for range 30 {
+		sum += 7.6
+	}
+
+	got, ok := Tenths(sum, MaxPoints)
+	require.True(t, ok, "a sum's rounding is no extra decimal")
+	require.Equal(t, int64(2280), got)
 }
