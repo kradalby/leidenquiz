@@ -23,7 +23,7 @@ CREATE TABLE teams (
   -- review cannot land on a different team.
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
-  -- quiz.Key: whitespace collapsed and trimmed, then cases.Fold, then NFC.
+  -- quiz.Key: whitespace collapsed and trimmed, then NFC, cases.Fold and NFC again.
   -- Two teams never differ only by case or spacing.
   name_key TEXT NOT NULL UNIQUE
 ) STRICT;

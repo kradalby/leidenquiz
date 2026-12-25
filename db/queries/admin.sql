@@ -80,6 +80,9 @@ SELECT spelling, team_id FROM team_aliases ORDER BY spelling;
 -- name: TeamStats :many
 SELECT team_id, count(*) AS nights, CAST(max(date) AS TEXT) AS last_played FROM results GROUP BY team_id;
 
+-- name: CountTeamResults :one
+SELECT count(*) FROM results WHERE team_id = ?;
+
 -- name: InsertAlias :exec
 INSERT OR IGNORE INTO team_aliases (spelling, team_id) VALUES (?, ?);
 

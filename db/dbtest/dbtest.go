@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"math"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/kradalby/leidenquiz/db"
 	"github.com/kradalby/leidenquiz/db/dbsqlc"
+	"github.com/kradalby/leidenquiz/quiz"
 )
 
 // Seed is the settings row every test database starts with.
@@ -91,7 +91,7 @@ func Night(tb testing.TB, d *db.DB, date string, released bool, scores ...Score)
 func Team(tb testing.TB, d *db.DB, name string) int64 {
 	tb.Helper()
 
-	key := strings.ToLower(name)
+	key := quiz.Key(name)
 
 	t, err := d.GetTeamByKey(tb.Context(), key)
 	if err == nil {
