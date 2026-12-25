@@ -466,11 +466,11 @@ func TestSpaced(t *testing.T) {
 	require.Equal(t, "Geen Idee", l[0].Team)
 }
 
-func TestPlanRepeatedRound(t *testing.T) {
+func TestPlanNumberOutOfRange(t *testing.T) {
 	var u Upload
-	require.NoError(t, json.Unmarshal([]byte(`{"teams":[{"name":"A","match":{"new":true},"scores":{"1":null,"1":2}}]}`), &u))
+	require.NoError(t, json.Unmarshal([]byte(`{"teams":[{"name":"A","match":{"new":true},"players":1e999,"scores":{"1":1e999}}]}`), &u))
 	_, _, problems := Plan(u, nil, nil)
-	require.Equal(t, []Problem{{Row: 1, Code: "bad_score", Round: 1}}, problems)
+	require.Equal(t, []Problem{{Row: 1, Code: "bad_players"}, {Row: 1, Code: "bad_score", Round: 1}}, problems)
 }
 
 // The decoder turns broken bytes into U+FFFD; a team must not be called so.
@@ -482,7 +482,7 @@ func TestPlanBrokenBytes(t *testing.T) {
 }
 
 func TestTenths(t *testing.T) {
-	for _, f := range []float64{1e-12, 7.60000000001, 7.55, -1, 1000.1} {
+	for _, f := range []float64{1e-12, 1e-14, 7.60000000001, 75.60000000001, 999.9000000005, 7.55, -1, 1000.1} {
 		_, ok := Tenths(f, MaxPoints)
 		require.False(t, ok, f)
 	}

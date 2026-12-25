@@ -1,11 +1,11 @@
 package quiz
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/json"
 	"maps"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -72,7 +72,7 @@ type Players string
 func (p *Players) UnmarshalJSON(b []byte) error {
 	var v any
 	if err := json.Unmarshal(b, &v); err != nil {
-		return err
+		v = err // a number out of range
 	}
 
 	// Anything else is kept as written, for Plan to refuse with its row: a
@@ -96,58 +96,32 @@ func (p *Players) UnmarshalJSON(b []byte) error {
 type Scores map[string]float64
 
 // badScores is the key for scores that are not an object. It is no round,
-// and a value that is not a number, a null under a key that is no round or a
-// repeated key becomes NaN, so Plan refuses each with its row: a decode error would not say which team.
+// and a value that is not a number, or a null under a key that is no round,
+// becomes NaN, so Plan refuses each with its row: a decode error would not say which team.
 const badScores = "scores"
 
 func (s *Scores) UnmarshalJSON(b []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(b))
-
-	t, err := dec.Token()
-	if err != nil {
-		return err
-	}
-
-	switch t {
-	case nil:
-		*s = nil
-
-		return nil
-	case json.Delim('{'):
-	default:
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
 		*s = Scores{badScores: math.NaN()}
 
-		return nil
+		return nil //nolint:nilerr // Plan refuses it with its row.
 	}
 
-	*s = Scores{}
-	seen := map[string]bool{}
+	*s = make(Scores, len(m))
 
-	for dec.More() {
-		t, err := dec.Token()
-		if err != nil {
-			return err
-		}
+	for k, raw := range m {
+		var p *float64
 
-		var v any
-		if err := dec.Decode(&v); err != nil {
-			return err
-		}
-
-		k, _ := t.(string)
+		err := json.Unmarshal(raw, &p)
 		r, isRound := roundNumber(k)
-		p, isNumber := v.(float64)
 
 		switch {
-		case seen[k]: // a map would keep one of the two scores, unseen
+		case err != nil || p == nil && (!isRound || r > MaxRounds):
 			(*s)[k] = math.NaN()
-		case isNumber:
-			(*s)[k] = p
-		case v != nil || !isRound || r > MaxRounds:
-			(*s)[k] = math.NaN()
+		case p != nil:
+			(*s)[k] = *p
 		}
-
-		seen[k] = true
 	}
 
 	return nil
@@ -488,12 +462,29 @@ func roundNumber(k string) (int, bool) {
 }
 
 // Tenths is points in tenths. It refuses negatives, more than most and anything finer than one
-// decimal. The tolerance only absorbs binary rounding, as in 7.6*10 or a
-// sum of such scores; a value like 7.60000001 is refused, not rounded.
+// decimal. The slack is some float steps, what a sum of such scores is off by; a
+// value like 7.60000001 is refused, not rounded.
 func Tenths(f, most float64) (int64, bool) {
 	t := math.Round(f * 10)
-	if !(f >= 0 && f <= most) || math.Abs(f*10-t) > 1e-12*max(1, t) {
+	near := t / 10
+	step := math.Nextafter(near, math.Inf(1)) - near
+	if !(f >= 0 && f <= most) || math.Abs(f-near) > MaxRounds*step {
 		return 0, false
 	}
 	return int64(t), true
+}
+
+var typedPoints = regexp.MustCompile(`^[0-9]{1,5}([.,][0-9]+)?$`)
+
+// ParsePoints reads a score as a person types it: a plain decimal, comma or
+// point.
+func ParsePoints(s string) (float64, bool) {
+	s = strings.TrimSpace(s)
+	if !typedPoints.MatchString(s) {
+		return 0, false
+	}
+
+	p, err := strconv.ParseFloat(strings.Replace(s, ",", ".", 1), 64)
+
+	return p, err == nil
 }
