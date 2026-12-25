@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -332,6 +331,11 @@ func AdminTeamsPage(site Site, teams []AdminTeam, flash, problem string) *elem.E
 				)))
 		}
 
+		var unused elem.Node = elem.None()
+		if t.Nights == 0 {
+			unused = form(base+"/delete", "delete", note("This team has no scores."), submit("Delete team"))
+		}
+
 		items = append(items, elem.Details(attrs.Props{attrs.Class: "rounded-2xl border-[1.5px] border-line bg-white p-5"},
 			elem.Summary(attrs.Props{attrs.Class: "min-h-11 cursor-pointer font-semibold"}, elem.Text(strings.Join(summary, " · "))),
 			elem.Div(attrs.Props{attrs.Class: "mt-4 flex flex-col gap-4"},
@@ -354,6 +358,7 @@ func AdminTeamsPage(site Site, teams []AdminTeam, flash, problem string) *elem.E
 						elem.Text("Yes, merge it into "+t.Name+". This cannot be undone.")),
 					submit("Merge"),
 				),
+				unused,
 			),
 		))
 	}
@@ -572,9 +577,10 @@ func scoresForm(base string, s AdminScores) elem.Node {
 			),
 		)...),
 		note("Show changes the rounds and rows on the sheet and keeps what is typed; only Save scores saves. "+
-			"Saving replaces the night's scores, checked like an upload. Pick a team when a name is new or spelt differently. "+
+			"Saving replaces the night's scores, checked like an upload. Pick a team when a name is new or spelt differently; the pick decides, not the name. "+
 			"Clear a name to remove that team. Give round scores or a total, not both. "+
-			"A row's total of its rounds is updated by Show or Save; to give a total instead, clear its rounds and press Show."),
+			"A row's total of its rounds is updated by Show or Save; to give a total instead, clear its rounds and press Show. "+
+			"To drop the last round, clear its maximum and scores and save."),
 		hidden("version", s.Version),
 		hidden("rows", strconv.Itoa(shown)),
 		hidden("rounds", strconv.Itoa(len(s.Caps))),
@@ -598,13 +604,14 @@ func roundSum(rounds []string) (string, bool) {
 			continue
 		}
 
-		// Only what a save could take: no Inf, NaN or overflow.
+		// Only what a save could take.
 		f, err := strconv.ParseFloat(strings.Replace(v, ",", ".", 1), 64)
-		if err != nil || !(f >= 0 && f <= quiz.MaxPoints) {
+		t, ok := quiz.Tenths(f, quiz.MaxPoints)
+		if err != nil || !ok {
 			return "", false
 		}
 
-		tenths += int64(math.Round(f * 10))
+		tenths += t
 		seen = true
 	}
 

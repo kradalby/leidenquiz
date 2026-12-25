@@ -1115,3 +1115,56 @@ func TestAPIWrongScoreType(t *testing.T) {
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
 	require.Equal(t, []quiz.Problem{{Row: 2, Code: "bad_score", Round: 1}}, rep.Errors)
 }
+
+func TestTeamNamesMeetUploadRules(t *testing.T) {
+	f := newAdmin(t)
+	a := dbtest.Team(t, f.db, "A")
+
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, teamPath(a, "rename"), "rename", url.Values{"name": {"A\u202eB"}}).Code)
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, teamPath(a, "alias"), "alias", url.Values{"spelling": {"A\u202eB"}}).Code)
+	require.Zero(t, f.changed)
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(a, "rename"), "rename", url.Values{"name": {"Geen   Idee"}}).Code)
+
+	team, err := f.db.GetTeam(t.Context(), a)
+	require.NoError(t, err)
+	require.Equal(t, "Geen Idee", team.Name)
+}
+
+func TestDeleteTeam(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 70})
+	a, unused := dbtest.Team(t, f.db, "A"), dbtest.Team(t, f.db, "Typo")
+
+	page := f.get(t, "/admin/teams").Body.String()
+	require.Contains(t, page, teamPath(unused, "delete"))
+	require.NotContains(t, page, teamPath(a, "delete"))
+
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, teamPath(a, "delete"), "delete", nil).Code, "it has played")
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(unused, "delete"), "delete", nil).Code)
+
+	_, err := f.db.GetTeam(t.Context(), unused)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	require.Equal(t, int64(1), count(t, f, "2026-11-24"))
+}
+
+func TestDeleteResultsDropsCaps(t *testing.T) {
+	f := newAdmin(t)
+	_, rep := f.put(t, "2026-11-24", "", team{"config": team{"rounds": 8, "max_points": 15}, "teams": []team{newTeam("A", 5)}})
+	require.True(t, rep.Saved)
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/delete-results", "delete-results", url.Values{"confirm": {"1"}}).Code)
+
+	_, rep = f.put(t, "2026-11-24", "", team{"teams": []team{known("A", 5, 6)}})
+	require.Equal(t, []float64{10, 10}, rep.Caps)
+}
+
+// A row removed by clearing its name leaves no round behind.
+func TestScoresFormClearedRowRounds(t *testing.T) {
+	f := newAdmin(t)
+	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{
+		"version": {f.version(t)}, "rows": {"2"}, "rounds": {"8"},
+		"name0": {"A"}, "team0": {"new"}, "r0-1": {"5"}, "name1": {""}, "r1-8": {"5"},
+	})
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+	require.Equal(t, "[100]", f.night(t, "2026-11-24").RoundCaps.String)
+}

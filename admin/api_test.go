@@ -334,6 +334,9 @@ func TestAPIBody(t *testing.T) {
 	require.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
 	require.JSONEq(t, `{"error":"too_large"}`, w.Body.String())
 
+	w = put(one + strings.Repeat(" ", maxUpload))
+	require.Equal(t, http.StatusRequestEntityTooLarge, w.Code, "padding counts")
+
 	require.Zero(t, f.changed)
 
 	w = put(one + "\n")

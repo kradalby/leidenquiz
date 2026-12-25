@@ -148,8 +148,8 @@ func results(rs []Placed, rounds int) elem.Node {
 	return elem.Div(attrs.Props{attrs.Class: "flex flex-col gap-2"},
 		table,
 		elem.P(attrs.Props{attrs.Class: "m-0 text-sm text-muted", attrs.AriaHidden: "true"},
-			elem.Span(attrs.Props{attrs.Class: "rounded bg-red px-1.5 py-0.5 font-semibold whitespace-nowrap text-white"}, elem.Text("10")),
-			elem.Text(" a perfect round: the most it could score."),
+			elem.Span(attrs.Props{attrs.Class: "rounded bg-red px-1.5 py-0.5 font-semibold whitespace-nowrap text-white"}, elem.Text("Red")),
+			elem.Text(" is a perfect round: the most it could score."),
 		),
 	)
 }

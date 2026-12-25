@@ -89,6 +89,7 @@ func (a *Admin) Handler() http.Handler {
 	m.HandleFunc("POST /admin/teams/{id}/alias", a.posted("alias", a.addAlias))
 	m.HandleFunc("POST /admin/teams/{id}/unalias", a.posted("unalias", a.removeAlias))
 	m.HandleFunc("POST /admin/teams/{id}/merge", a.posted("merge", a.mergeTeam))
+	m.HandleFunc("POST /admin/teams/{id}/delete", a.posted("delete", a.deleteTeam))
 	m.HandleFunc("GET /admin/api", a.apiDocs)
 	m.HandleFunc("GET /admin/api/teams", a.apiTeams)
 	m.HandleFunc("GET /admin/api/nights/{date}", a.apiNight)
@@ -1047,6 +1048,11 @@ func (a *Admin) deleteResults(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 
+		// The caps, and with them the round count, described those scores.
+		if err := q.SetRoundCaps(ctx, dbsqlc.SetRoundCapsParams{Date: date}); err != nil {
+			return err
+		}
+
 		return q.SetTiebreak(ctx, dbsqlc.SetTiebreakParams{Date: date})
 	})
 }
@@ -1461,7 +1467,8 @@ func parseScores(r *http.Request) (quiz.Upload, error) {
 	for k := 1; k <= shown; k++ {
 		used := strings.TrimSpace(f.Get("cap-"+strconv.Itoa(k))) != ""
 		for i := 0; i < rows && !used; i++ {
-			used = strings.TrimSpace(f.Get("r"+strconv.Itoa(i)+"-"+strconv.Itoa(k))) != ""
+			n := strconv.Itoa(i)
+			used = strings.TrimSpace(f.Get("name"+n)) != "" && strings.TrimSpace(f.Get("r"+n+"-"+strconv.Itoa(k))) != ""
 		}
 
 		if used {
@@ -1662,9 +1669,19 @@ func claimable(ctx context.Context, q *dbsqlc.Queries, id int64, key string) err
 	return nil
 }
 
+// teamName is a required name an upload could send too.
+func teamName(r *http.Request, name, label string) (string, error) {
+	v, err := text(r, name, label, true)
+	if err == nil && !quiz.NameOK(v) {
+		err = inputError(label + " has characters that cannot be shown.")
+	}
+
+	return quiz.Spaced(v), err
+}
+
 func (a *Admin) renameTeam(w http.ResponseWriter, r *http.Request) {
 	a.writeTeam(w, r, func(ctx context.Context, q *dbsqlc.Queries, team dbsqlc.Team) error {
-		name, err := text(r, "name", "Name", true)
+		name, err := teamName(r, "name", "Name")
 		if err != nil {
 			return err
 		}
@@ -1694,7 +1711,7 @@ func (a *Admin) renameTeam(w http.ResponseWriter, r *http.Request) {
 
 func (a *Admin) addAlias(w http.ResponseWriter, r *http.Request) {
 	a.writeTeam(w, r, func(ctx context.Context, q *dbsqlc.Queries, team dbsqlc.Team) error {
-		s, err := text(r, "spelling", "Spelling", true)
+		s, err := teamName(r, "spelling", "Spelling")
 		if err != nil {
 			return err
 		}
@@ -1721,6 +1738,23 @@ func (a *Admin) removeAlias(w http.ResponseWriter, r *http.Request) {
 		}
 
 		return err
+	})
+}
+
+// deleteTeam removes a team without results, such as one a replaced upload
+// made by mistake: merging it would keep its name as a spelling.
+func (a *Admin) deleteTeam(w http.ResponseWriter, r *http.Request) {
+	a.writeTeam(w, r, func(ctx context.Context, q *dbsqlc.Queries, team dbsqlc.Team) error {
+		n, err := q.CountTeamResults(ctx, team.ID)
+		if err != nil {
+			return err
+		}
+
+		if n > 0 {
+			return inputError(team.Name + " has played, so it cannot be deleted.")
+		}
+
+		return q.DeleteTeam(ctx, team.ID)
 	})
 }
 

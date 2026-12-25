@@ -545,11 +545,16 @@ func (a *Admin) putResults(w http.ResponseWriter, r *http.Request) {
 
 	// One JSON document: a second one after it would be silently dropped.
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxUpload))
-	if err = dec.Decode(&body); err == nil && dec.Decode(&struct{}{}) != io.EOF {
-		err = errTrailing
+	var tooBig *http.MaxBytesError
+
+	if err = dec.Decode(&body); err == nil {
+		if err = dec.Decode(&struct{}{}); errors.Is(err, io.EOF) {
+			err = nil
+		} else if !errors.As(err, &tooBig) {
+			err = errTrailing
+		}
 	}
 
-	var tooBig *http.MaxBytesError
 	var wrongType *json.UnmarshalTypeError
 
 	switch {

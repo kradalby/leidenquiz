@@ -24,7 +24,8 @@ reach it, stop and tell the user.
    new table, and ask again.
 
 `version` is one value for the whole admin. Any admin change to scores,
-teams, aliases, tie-breaks, publishing or a night's details renews it, so
+teams, aliases, tie-breaks, publishing or a night's details renews it
+(settings do not), so
 a dry run only stays good while nobody edits anything.
 
 The night's public page is `{base}/rounds/{date}`, and works only after the
@@ -99,15 +100,15 @@ Exactly one JSON document: anything after it is 400 `bad_json`.
 
 Name resolution for each team, in order:
 
-1. `match.team_id` → that team. `remember: true` also adds the spelling as
+1. `match.team_id` → that team, even with `match.new`. `remember: true` also adds the spelling as
    an alias. Aliases are a high bar (see "Matching policy"). `match.name`
    is ignored here: rename an existing team in the admin.
 2. `match.new` → a new team. `match.name` is its display name, with the
    name rules below; without it the display name is the name as sent.
    Capitalization: prefer a capitalized spelling of the same name from the
-   file or the known teams. Else keep the name as sent when it has any
-   capitals, odd ones included ("QuizzLers" stays); only an all-lowercase
-   or ALL-CAPS name gets title case ("geen idee" → "Geen Idee"). Never
+   file or the known teams. Else keep a name that mixes capitals and small
+   letters as sent ("QuizzLers" stays); only an all-lowercase or ALL-CAPS
+   name gets title case ("geen idee", "GEEN IDEE" → "Geen Idee"). Never
    change the spelling. The name as sent
    becomes an alias only with `remember: true`, under the matching policy's
    bar; a typo never does. Unremembered, it may be a spelling another team
@@ -124,16 +125,17 @@ Other rules:
   characters.
 - `scores` keys are round numbers from `"1"` to `"30"`, written plainly
   (`"03"` is refused). A missing key or `null` means unrecorded: leave a
-  blank cell's key out. An explicit `0` means zero: keep it. At most one decimal; 0 to 1000. A row whose scores are all
+  blank cell's key out. A `null` under a bad key is still refused. An explicit `0` means zero: keep it. At most one decimal; 0 to 1000. A row whose scores are all
   `null` has no scores. A score that is not a number (`"9"`), or `scores`
   that is not an object, is `bad_score` on its row.
 - `total` is allowed only without `scores` (totals-only archive rows), at
   most 1000 per round of the night (30 rounds when it has no round count).
   Otherwise the total is the sum of the rounds.
 - The night's round count is `config.rounds`, else its stored caps' count,
-  raised to the highest round key any team has.
+  raised to the last round any team has a score for. From a spreadsheet,
+  always send `config.rounds`: the number of round columns.
 - `config.rounds` is 0 to 30. A cap (`max_points`, `round_max_points`) is
-  at most 1000 with at most one decimal; 0 or less means unset.
+  0.1 to 1000 with at most one decimal; 0 or less means unset.
   `round_max_points` keys follow the `scores` key rule. A cap past the
   night's round count is `bad_config` with that `round`: set
   `config.rounds` to extend the count, e.g. to 8 when round 8 (say, the
@@ -153,7 +155,10 @@ Other rules:
 - An upload replaces the whole night. To upload a night again, rows for
   teams the first upload created must use their `match.team_id` or their
   name as now stored: `match.new` again is `duplicate_team`.
-- Ties: teams tied for first with no pick share the win. The response's
+- `total` and `scores` together are refused. When the file's own total is
+  not the sum of its rounds, send the rounds and tell the user.
+- Ties: teams with 7 or more players cannot win, so "first" is the top score
+  among the others. Teams tied for first with no pick share the win. The response's
   `tied_for_first` names them. When it is not empty and the source might
   say who won, ask the user once; else, or if they do not know, upload
   with no pick. `tiebreak_team_id` makes that team the sole winner and must
@@ -212,7 +217,7 @@ Dry run and real upload answer the same shape:
       "rounds": [9, 8, 10, 5, 7.5, 6, 8.5, 9],
       "players": 4,
       "big_team": false,
-      "perfect_rounds": [3]
+      "perfect_rounds": []
     }
   ],
   "caps": [15, 15, 15, 15, 15, 15, 15, 10.5],
@@ -236,6 +241,11 @@ results the upload takes the place of.
 `row` in an error is 1-based; 0 means the whole upload.
 
 ## Codes
+
+Codes about the request (400 to 415, and `not_played`) come as
+`{"error": "stale"}`. The other 422 codes are in the response's `errors`,
+each with its row. A 403 is plain text: this user or device has no access, so
+stop and tell the user.
 
 | HTTP | Code                | Means                                                                                      |
 | ---- | ------------------- | ------------------------------------------------------------------------------------------ |
