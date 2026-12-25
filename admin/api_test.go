@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"maps"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -567,6 +569,23 @@ func TestAPIReportFields(t *testing.T) {
 
 	w, _ = f.put(t, "2026-11-24", "?dry_run=1", team{"teams": []team{known("Nobody", 9), {"name": "KWV", "scores": team{"1": "x"}}}})
 	require.Contains(t, w.Body.String(), `"errors":[{"row":1,"code":"unmatched_name","name":"Nobody"},{"row":2,"code":"bad_score","round":1}]`)
+}
+
+// The example upload in the docs gets the example answer.
+func TestAPIDocsExample(t *testing.T) {
+	f := newAdmin(t)
+	names := map[int64]string{3: "Geen Idee", 14: "Quizteama Aguilera", 21: "Old Sheet Team"}
+
+	for i := range int64(21) {
+		require.Equal(t, i+1, dbtest.Team(t, f.db, cmp.Or(names[i+1], "Team "+strconv.FormatInt(i, 10))))
+	}
+
+	examples := regexp.MustCompile("(?s)```json\n(.*?)```").FindAllStringSubmatch(strings.ReplaceAll(apiDocs, "k3j9…", f.version(t)), -1)
+	require.Len(t, examples, 2)
+
+	w := f.raw(t, http.MethodPut, "/admin/api/nights/2026-11-24/results?dry_run=1", "application/json", strings.NewReader(examples[0][1]))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.JSONEq(t, examples[1][1], w.Body.String())
 }
 
 // Reading a night back gives all that was stored.

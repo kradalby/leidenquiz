@@ -679,7 +679,6 @@ func typed(v *ui.AdminNight, r *http.Request) {
 // below what is saved or typed: hiding a round would drop it on save.
 func resize(s *ui.AdminScores, f url.Values) {
 	filled := len(s.Rows)
-	s.Blank = blanks(filled)
 
 	// A number field may send 9 as 9.0; one left empty keeps the size.
 	size := func(name string, now, most int) int {
@@ -691,7 +690,8 @@ func resize(s *ui.AdminScores, f url.Values) {
 		return int(min(max(k, 0), float64(most)))
 	}
 
-	s.Blank = max(size("show-rows", filled+s.Blank, maxRows)-filled, 0)
+	shown, _ := strconv.Atoi(f.Get("rows")) // readSheet took it
+	s.Blank = max(size("show-rows", shown, maxRows)-filled, 0)
 	k := size("show-rounds", len(s.Caps), maxRounds)
 
 	least := s.MinRounds

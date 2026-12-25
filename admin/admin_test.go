@@ -838,6 +838,10 @@ func TestScoresFormNewNightRounds(t *testing.T) {
 	page = f.get(t, "/admin/nights/2026-11-24").Body.String()
 	require.Contains(t, page, `id="show-rounds" max="30" min="5"`)
 	require.Contains(t, page, `<td class="p-1 px-2 text-right tabular-nums">25<`, "the total of round scores is shown")
+
+	_, rep := f.put(t, "2026-11-17", "", team{"config": team{"max_points": 500}, "teams": []team{newTeam("Big", 500, 500.5)}})
+	require.True(t, rep.Saved)
+	require.Contains(t, f.get(t, "/admin/nights/2026-11-17").Body.String(), `tabular-nums">1000.5<`, "as it may be typed back")
 	require.NotContains(t, page, `name="total0"`, "and not sent")
 	require.Contains(t, page, `action="/admin/nights/2026-11-24/scores#scores"`, "a redraw lands on the sheet")
 
@@ -1647,6 +1651,7 @@ func TestScoresFormCancelledNight(t *testing.T) {
 		w := f.post(t, night+"/scores", "scores", sheet)
 		require.Equal(t, code, w.Code)
 		require.Contains(t, w.Body.String(), "a cancelled night none")
+		require.NotContains(t, w.Body.String(), `data-copy="prompt"`)
 		require.Equal(t, "Typed", formFields(t, w.Body.String(), night+"/scores").Get("name0"))
 	}
 
@@ -1684,6 +1689,15 @@ func TestScoresFormSizes(t *testing.T) {
 		sheet.Set("show-rounds", typed)
 		sheet.Set("show-rows", "32.0")
 		again := formFields(t, f.post(t, night+"/scores", "scores", sheet).Body.String(), night+"/scores")
+		require.Equal(t, rounds, again.Get("rounds"), typed)
+		require.Equal(t, "32", again.Get("rows"))
+
+		// Left empty, both stay.
+		again.Set("show-rounds", "")
+		again.Set("show-rows", "")
+		again.Set("show", "1")
+		again.Del("save")
+		again = formFields(t, f.post(t, night+"/scores", "scores", again).Body.String(), night+"/scores")
 		require.Equal(t, rounds, again.Get("rounds"), typed)
 		require.Equal(t, "32", again.Get("rows"))
 	}

@@ -210,7 +210,8 @@ caps, and a night with none gets 10 per round.
 
 ## Response
 
-Dry run and real upload answer the same shape:
+Dry run and real upload answer the same shape. For the body above, with Geen
+Idee as team 3, Quizteama Aguilera as 14 and Old Sheet Team as 21:
 
 ```json
 {
@@ -227,6 +228,39 @@ Dry run and real upload answer the same shape:
       "players": 4,
       "big_team": false,
       "perfect_rounds": []
+    },
+    {
+      "name": "Quiztina Aguilera",
+      "team_id": 14,
+      "team": "Quizteama Aguilera",
+      "how": "match",
+      "total": 7,
+      "rounds": [7, null, null, null, null, null, null, null],
+      "players": null,
+      "big_team": false,
+      "perfect_rounds": []
+    },
+    {
+      "name": "brand new team",
+      "team_id": 0,
+      "team": "Brand New Team",
+      "how": "new",
+      "total": 4,
+      "rounds": [4, null, null, null, null, null, null, null],
+      "players": null,
+      "big_team": false,
+      "perfect_rounds": []
+    },
+    {
+      "name": "Old Sheet Team",
+      "team_id": 21,
+      "team": "Old Sheet Team",
+      "how": "name",
+      "total": 54.5,
+      "rounds": null,
+      "players": null,
+      "big_team": false,
+      "perfect_rounds": []
     }
   ],
   "caps": [15, 15, 15, 15, 15, 15, 15, 10.5],
@@ -236,9 +270,12 @@ Dry run and real upload answer the same shape:
   "tiebreak_team_id": 0,
   "released": false,
   "replaces": 0,
-  "errors": [{ "row": 4, "code": "unmatched_name", "name": "Quiztina Agulera" }]
+  "errors": []
 }
 ```
+
+A refused upload has why in `errors`, such as
+`{"row": 2, "code": "unmatched_name", "name": "Quiztina Aguilera"}`.
 
 `name` is the spelling as sent, `team` the team's display name. `how` is
 `name`, `alias`, `match` or `new`. A new team's `team_id` is 0 in a dry run

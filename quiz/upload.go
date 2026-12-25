@@ -31,12 +31,12 @@ func Spaced(name string) string { return strings.Join(strings.Fields(name), " ")
 const MaxName = 200
 
 // NameOK is a name that can be stored and shown as sent: valid UTF-8, at
-// most MaxName characters, one that shows (not only spaces, joiners and
-// marks), no control or bidi control characters, and no
+// most MaxName characters, one that shows (not only spaces, joiners, marks
+// and fillers), no control or bidi control characters, and no
 // replacement character, which is what a decoder leaves of broken bytes.
 func NameOK(name string) bool {
 	return utf8.ValidString(name) && !strings.ContainsRune(name, utf8.RuneError) && utf8.RuneCountInString(name) <= MaxName &&
-		strings.ContainsFunc(name, func(c rune) bool { return unicode.In(c, unicode.L, unicode.N, unicode.P, unicode.S) }) &&
+		strings.ContainsFunc(name, shows) &&
 		!strings.ContainsFunc(name, func(c rune) bool { return unicode.IsControl(c) || unicode.Is(unicode.Bidi_Control, c) })
 }
 
@@ -50,6 +50,13 @@ func (n *Number) UnmarshalJSON(b []byte) error {
 	}
 
 	return nil
+}
+
+// shows is a character that leaves ink: Unicode counts the Hangul fillers as
+// letters and the blank Braille pattern as a symbol.
+func shows(c rune) bool {
+	return unicode.In(c, unicode.L, unicode.N, unicode.P, unicode.S) &&
+		!unicode.Is(unicode.Other_Default_Ignorable_Code_Point, c) && c != '\u2800'
 }
 
 // Config is qlimaster's quiz config.
@@ -494,11 +501,11 @@ func totalTenths(f, most float64) (int64, bool) {
 	return Tenths(f, most)
 }
 
-var typedPoints = regexp.MustCompile(`^[0-9]{1,5}([.,][0-9]0*)?$`)
+var typedPoints = regexp.MustCompile(`^[0-9]{1,5}([.,][0-9]0?)?$`)
 
 // ParsePoints reads a score as a person types it: comma or point, and at
-// most one decimal. It looks at the text, since a float may round the rest
-// away.
+// most one decimal, as 7.5 or 7,50. 1,000 is refused: it may be a thousand.
+// It looks at the text, since a float may round the rest away.
 func ParsePoints(s string) (float64, bool) {
 	s = strings.TrimSpace(s)
 	if !typedPoints.MatchString(s) {

@@ -689,7 +689,8 @@ func roundSum(rounds []string) (string, bool) {
 		seen = true
 	}
 
-	return Points(tenths), seen
+	// Plain, not grouped as 1,000: it may be typed back.
+	return strconv.FormatFloat(float64(tenths)/10, 'f', -1, 64), seen
 }
 
 func musicForm(base string, n AdminNight) elem.Node {

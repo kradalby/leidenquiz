@@ -549,11 +549,24 @@ func TestPlanNumbersOutOfRange(t *testing.T) {
 }
 
 func TestNameOK(t *testing.T) {
-	for _, name := range []string{"\u200b", " \u200d ", "\u0301", "a\x07", "a\u202eb", "a\ufffd", strings.Repeat("x", MaxName+1)} {
+	for _, name := range []string{"\u200b", " \u200d ", "\u0301", "\u2800", "\u3164", "\uffa0", "a\x07", "a\u202eb", "a\ufffd", strings.Repeat("x", MaxName+1)} {
 		require.False(t, NameOK(name), "%q", name)
 	}
 
 	for _, name := range []string{"A", "?!", "42", "👨\u200d👩\u200d👧", "क\u094dष"} {
 		require.True(t, NameOK(name), "%q", name)
+	}
+}
+
+func TestParsePoints(t *testing.T) {
+	for typed, want := range map[string]float64{"7": 7, "7.5": 7.5, "7,50": 7.5, "1000": 1000, "7.0": 7} {
+		got, ok := ParsePoints(typed)
+		require.True(t, ok, typed)
+		require.InDelta(t, want, got, 0, typed)
+	}
+
+	for _, typed := range []string{"", "1,000", "7.55", "7.", ".5", "-1", "1e1", "x"} {
+		_, ok := ParsePoints(typed)
+		require.False(t, ok, typed)
 	}
 }
