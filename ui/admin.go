@@ -76,8 +76,8 @@ type AdminNight struct {
 	Prompt string
 
 	// Version is what the page shows, for the forms that act on it. "" is a
-	// page with an unsaved sheet: it hides what is stored, so nothing on it
-	// may act on that.
+	// page with a form as typed: it hides what is stored, so nothing on it may
+	// act on that.
 	Version string
 
 	Scores AdminScores
@@ -405,7 +405,11 @@ func AdminNightPage(site Site, n AdminNight, flash, problem string) *elem.Elemen
 
 	publish := form(base+"/publish", "publish", n.Version, publishControls(n)...)
 	if unsaved {
-		publish = note("Save the scores first, or open the page again to drop them.")
+		// The address is the refused form's, so a reload would send it again.
+		publish = elem.P(attrs.Props{attrs.Class: "m-0 text-sm text-muted"},
+			elem.Text("Something below is not saved. Save it first, or "),
+			elem.A(attrs.Props{attrs.Href: base, attrs.Class: "text-ink underline"}, elem.Text("drop it and show what is stored")),
+			elem.Text("."))
 	}
 
 	body := []elem.Node{section("Publish", publish)}

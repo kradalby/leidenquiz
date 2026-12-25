@@ -910,7 +910,7 @@ func TestScoresFormStaleShowsStored(t *testing.T) {
 	page := html.UnescapeString(w.Body.String())
 	require.Contains(t, page, "Stored now: round 1: 9.")
 	require.Equal(t, 1, strings.Count(page, "Stored now:"), "B is the same")
-	require.Contains(t, page, "saving removes: C.")
+	require.Contains(t, page, "saving removes: C (round 1: 2, round 2: 2).")
 	require.Contains(t, page, "not stored: Gone.")
 	require.Contains(t, page, "Stored maximum now: round 2: 12.")
 
@@ -1275,7 +1275,7 @@ func TestScoresFormMergedPick(t *testing.T) {
 
 	w := send(page)
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
-	require.Contains(t, w.Body.String(), "saving removes: Beta (Gamma).")
+	require.Contains(t, w.Body.String(), "saving removes: Beta (Gamma) (round 1: ")
 	require.Contains(t, w.Body.String(), "Merged or deleted: pick again")
 
 	w = send(w.Body.String())
@@ -1456,6 +1456,53 @@ func TestScoresFormUnsavedDoesNotAct(t *testing.T) {
 	}
 }
 
+// A refused edit hides what is stored, so the page cannot publish it.
+func TestRefusedMusicDoesNotAct(t *testing.T) {
+	const night = "/admin/nights/2026-11-24"
+
+	f := newAdmin(t)
+	require.Equal(t, http.StatusSeeOther, f.post(t, night+"/info", "info", musicForm("Fresh", "")).Code)
+
+	w := f.post(t, night+"/info", "info", url.Values{"playlist": {"ftp://x"}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+
+	page := w.Body.String()
+	require.NotContains(t, page, "Fresh")
+	require.NotContains(t, page, `action="`+night+`/publish"`)
+	require.NotContains(t, page, `action="`+night+`/delete"`)
+	require.Contains(t, page, `href="`+night+`"`, "the way back to what is stored")
+}
+
+// What a stale sheet would undo is on it: the scores of a row it removes,
+// and a pick made since.
+func TestScoresFormStaleShowsLosses(t *testing.T) {
+	const night = "/admin/nights/2026-11-24"
+
+	f := newAdmin(t)
+	alpha := dbtest.Team(t, f.db, "Alpha")
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "Alpha", Points: 5}, dbtest.Score{Team: "Beta", Points: 5})
+
+	sheet := formFields(t, f.get(t, night).Body.String(), night+"/scores")
+	sheet.Set("remove1", "1")
+
+	_, rep := f.put(t, "2026-11-24", "", team{"teams": []team{known("Alpha", 8.8), known("Beta", 8.8)}, "tiebreak_team_id": alpha})
+	require.True(t, rep.Saved)
+
+	page := f.raw(t, http.MethodPost, night+"/scores", "application/x-www-form-urlencoded", strings.NewReader(sheet.Encode())).Body.String()
+	require.Contains(t, page, "(round 1: 8.8).")
+	require.Contains(t, page, "Picked now as the winner of the tie: Alpha.")
+}
+
+func TestScoresFormTypedTotalIsExact(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Team(t, f.db, "A")
+
+	for _, total := range []string{"999.999999999999", "7.60000000000001", "1000.000000000001"} {
+		w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{"rows": {"1"}, "rounds": {"0"}, "name0": {"A"}, "total0": {total}})
+		require.Equal(t, http.StatusUnprocessableEntity, w.Code, total)
+	}
+}
+
 // Each form that acts carries the version of the page it is on.
 func TestActingFormsCarryVersion(t *testing.T) {
 	const night = "/admin/nights/2026-11-24"
@@ -1522,6 +1569,14 @@ func TestScoresFormIncomplete(t *testing.T) {
 		}
 	}
 
+	// A count too low would drop what follows.
+	for name, value := range map[string]string{"rows": "0", "rounds": "1"} {
+		v := formFields(t, page, night+"/scores")
+		v.Set(name, value)
+		w := f.raw(t, http.MethodPost, night+"/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+		require.Equal(t, http.StatusBadRequest, w.Code, name)
+	}
+
 	require.Equal(t, version, f.version(t), "nothing was written")
 }
 
@@ -1544,6 +1599,16 @@ func TestScoresFormStaleMatch(t *testing.T) {
 	old.Set("version", "old")
 	w = f.post(t, "/admin/nights/2026-11-24/scores", "scores", old)
 	require.Contains(t, w.Body.String(), "Matches Beta now.", "also when every cell is the same")
+
+	for _, row := range []url.Values{{"name0": {"Beta"}}, {"name0": {"Red"}, "team0": {strconv.FormatInt(beta, 10)}}} {
+		row.Set("version", "old")
+		row.Set("rows", "1")
+		row.Set("rounds", "1")
+		row.Set("r0-1", "9")
+		w = f.post(t, "/admin/nights/2026-11-24/scores", "scores", row)
+		require.Contains(t, w.Body.String(), "changed elsewhere")
+		require.NotContains(t, w.Body.String(), "Matches Beta now.")
+	}
 
 	_, rep = f.put(t, "2026-11-24", "", team{"teams": []team{known(" Red ", 9)}})
 	require.True(t, rep.Saved)

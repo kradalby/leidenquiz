@@ -519,12 +519,17 @@ func dryRun(raw string) (bool, error) {
 	return false, errDryRun
 }
 
-// uploadFields are the fields the decoder looks for, in any case.
-var uploadFields = []string{
-	"version", "config", "teams", "tiebreak_team_id",
-	"rounds", "questions_per_round", "max_points", "round_max_points",
-	"name", "players", "scores", "total", "match",
-	"team_id", "remember", "new",
+// shape is the fields the decoder looks for in an object, in any case, and
+// the shape of what each holds. A list has the shape of its items.
+type shape map[string]shape
+
+var uploadShape = shape{
+	"version": nil, "tiebreak_team_id": nil,
+	"config": {"rounds": nil, "questions_per_round": nil, "max_points": nil, "round_max_points": nil},
+	"teams": {
+		"name": nil, "players": nil, "scores": nil, "total": nil,
+		"match": {"team_id": nil, "remember": nil, "new": nil, "name": nil},
+	},
 }
 
 // repeatedField finds an object with a field twice in a JSON document: the
@@ -537,10 +542,11 @@ func repeatedField(doc []byte) (string, bool) {
 	dec := json.NewDecoder(bytes.NewReader(doc))
 	dec.UseNumber() // one out of range is for Plan to refuse
 
-	return repeatedIn(dec)
+	return repeatedIn(dec, uploadShape)
 }
 
-func repeatedIn(dec *json.Decoder) (string, bool) {
+// repeatedIn needs valid JSON: on a list cut short it would never end.
+func repeatedIn(dec *json.Decoder, s shape) (string, bool) {
 	open, _ := dec.Token()
 	if open != json.Delim('{') && open != json.Delim('[') {
 		return "", false
@@ -549,13 +555,18 @@ func repeatedIn(dec *json.Decoder) (string, bool) {
 	seen := map[string]bool{}
 
 	for dec.More() {
+		inner := s
+
 		if open == json.Delim('{') {
 			t, _ := dec.Token()
 			name, _ := t.(string)
 
 			key := name
-			if i := slices.IndexFunc(uploadFields, func(f string) bool { return strings.EqualFold(f, name) }); i >= 0 {
-				key = uploadFields[i]
+
+			for f := range s {
+				if strings.EqualFold(f, name) {
+					key = f
+				}
 			}
 
 			if seen[key] {
@@ -563,9 +574,10 @@ func repeatedIn(dec *json.Decoder) (string, bool) {
 			}
 
 			seen[key] = true
+			inner = s[key]
 		}
 
-		if name, ok := repeatedIn(dec); ok {
+		if name, ok := repeatedIn(dec, inner); ok {
 			return name, true
 		}
 	}

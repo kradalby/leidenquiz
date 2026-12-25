@@ -513,6 +513,17 @@ func TestTotalTenths(t *testing.T) {
 	require.Equal(t, int64(2280), got)
 }
 
+func TestPlanAcceptsNumbers(t *testing.T) {
+	var u Upload
+	require.NoError(t, json.Unmarshal([]byte(`{"config":{"max_points":15,"round_max_points":{"1":null}},
+		"teams":[{"name":"A","match":{"new":true},"scores":{"1":15}},{"name":"B","match":{"new":true},"total":54.50000000000001}]}`), &u))
+
+	lines, caps, problems := Plan(u, nil, nil)
+	require.Empty(t, problems)
+	require.Equal(t, []int64{150}, caps, "null is unset")
+	require.Equal(t, int64(545), lines[1].Tenths, "a sum's rounding")
+}
+
 func TestPlanNumbersOutOfRange(t *testing.T) {
 	for body, code := range map[string]string{
 		`{"teams":[{"name":"A","match":{"new":true},"total":1e309}]}`:                                       "bad_score",

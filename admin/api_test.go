@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -496,6 +497,9 @@ func TestAPITiebreakNewTie(t *testing.T) {
 	a := dbtest.Team(t, f.db, "A")
 	require.NoError(t, f.db.SetTiebreak(t.Context(), dbsqlc.SetTiebreakParams{Date: "2026-11-24", TiebreakTeamID: sql.NullInt64{Int64: a, Valid: true}}))
 
+	_, rep := f.put(t, "2026-11-24", "?dry_run=1", team{"teams": []team{known("A", 8), known("B", 8), known("C", 5)}})
+	require.Equal(t, a, rep.Tiebreak, "the dry run says the pick stays")
+
 	w, rep := f.put(t, "2026-11-24", "", team{"teams": []team{known("A", 8), known("B", 8), known("C", 5)}})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Equal(t, a, rep.Tiebreak, "A and B still tie")
@@ -515,6 +519,10 @@ func TestAPIReportsLiveNight(t *testing.T) {
 	_, rep := f.put(t, "2026-11-24", "?dry_run=1", team{"teams": []team{known("A", 5)}})
 	require.True(t, rep.Released)
 	require.Equal(t, int64(2), rep.Replaces)
+
+	_, rep = f.put(t, "2026-11-24", "", team{"teams": []team{known("A", 5)}})
+	require.True(t, rep.Saved)
+	require.True(t, rep.Released)
 
 	_, rep = f.put(t, "2026-11-17", "?dry_run=1", team{"teams": []team{known("A", 5)}})
 	require.False(t, rep.Released)
@@ -577,6 +585,50 @@ func TestAPIRepeatedField(t *testing.T) {
 
 	// The decoder takes these for unknown fields, not for a second name.
 	w := f.raw(t, http.MethodPut, "/admin/api/nights/2026-11-24/results?dry_run=1", "application/json",
-		strings.NewReader(`{"teams":[{"name":"A"," name":"x","Straße":1,"STRASSE":2,"scores":{"1":3},"match":{"new":true}}]}`))
+		strings.NewReader(`{"teams":[{"name":"A"," name":"x","Straße":1,"STRASSE":2,"x":{"name":1,"Name":2},"scores":{"1":3},"match":{"new":true}}]}`))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	// A list cut short is refused, not read for ever.
+	for _, body := range []string{`{"teams":[1,2`, `{"teams":[1,,2]}`} {
+		w := f.raw(t, http.MethodPut, "/admin/api/nights/2026-11-24/results?dry_run=1", "application/json", strings.NewReader(body))
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.JSONEq(t, `{"error":"bad_json"}`, w.Body.String())
+	}
+}
+
+// uploadShape names every field the upload types have.
+func TestUploadShape(t *testing.T) {
+	var fields func(typ reflect.Type) shape
+
+	fields = func(typ reflect.Type) shape {
+		for typ.Kind() == reflect.Pointer || typ.Kind() == reflect.Slice {
+			typ = typ.Elem()
+		}
+
+		if typ.Kind() != reflect.Struct {
+			return nil
+		}
+
+		s := shape{}
+		for i := range typ.NumField() {
+			s[typ.Field(i).Tag.Get("json")] = fields(typ.Field(i).Type)
+		}
+
+		return s
+	}
+
+	require.Equal(t, fields(reflect.TypeFor[quiz.Upload]()), uploadShape)
+}
+
+// Creating a night renews the version too: of two previews of one new date,
+// only the first may be saved.
+func TestAPINewNightOnce(t *testing.T) {
+	f := newAdmin(t)
+	body := team{"teams": []team{newTeam("A", 5)}, "version": f.version(t)}
+
+	w, _ := f.put(t, "2026-11-24", "", body)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	w, _ = f.put(t, "2026-11-24", "", team{"teams": []team{known("A", 6)}, "version": body["version"]})
+	require.Equal(t, http.StatusConflict, w.Code)
 }

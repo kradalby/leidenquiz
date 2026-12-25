@@ -53,7 +53,8 @@ happens.
 
 ## Upload body
 
-The qlimaster file as-is, plus an optional `match` on each team, plus
+The qlimaster file as-is (it may have `//` comments: take them out, the body
+is plain JSON), plus an optional `match` on each team, plus
 `version` from the dry run (it replaces the file's own numeric `version`)
 and, optionally, `tiebreak_team_id`:
 
@@ -139,7 +140,7 @@ Other rules:
   raised to the last round any team has a score for. From a spreadsheet,
   always send `config.rounds`: the number of round columns.
 - `config.rounds` is 0 to 30. A cap (`max_points`, `round_max_points`) is
-  0.1 to 1000 with at most one decimal; 0 or less means unset.
+  0.1 to 1000 with at most one decimal; 0 or less, or `null`, means unset.
   `round_max_points` keys follow the `scores` key rule. A cap past the
   night's round count is `bad_config` with that `round`: set
   `config.rounds` to extend the count, e.g. to 8 when round 8 (say, the

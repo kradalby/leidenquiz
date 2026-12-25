@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -628,11 +629,15 @@ func (a *Admin) night(w http.ResponseWriter, r *http.Request) {
 }
 
 // typed puts what was submitted back into the form, so a refused save does
-// not throw away the rest of what was typed.
+// not throw away the rest of what was typed. The page then hides what is
+// stored, so it gets no version to act on it with.
 func typed(v *ui.AdminNight, r *http.Request) {
-	f := r.PostForm
+	f, version := r.PostForm, v.Version
+	v.Version = ""
 
 	switch f.Get("form") {
+	default: // nothing typed
+		v.Version = version
 	case "schedule":
 		v.Start, v.Room, v.Note, v.CancelBox = f.Get("start"), f.Get("room"), f.Get("note"), f.Get("cancelled") == "1"
 	case "info":
@@ -1252,6 +1257,12 @@ func (a *Admin) scoresAgain(w http.ResponseWriter, r *http.Request, date string,
 	if fresh {
 		v.Scores.Version = stored.Version
 		notes = append(notes, compareStored(stored, &v.Scores)...)
+
+		for _, t := range v.Tied {
+			if t.ID == v.Tiebreak {
+				notes = append(notes, "Picked now as the winner of the tie: "+t.Name+". Saving drops the pick unless the same teams tie.")
+			}
+		}
 	}
 
 	// Problems count rows from 1 without the removed ones, as parseScores does.
@@ -1292,8 +1303,6 @@ func (a *Admin) scoresAgain(w http.ResponseWriter, r *http.Request, date string,
 	default:
 		v.Scores.Problem = text
 	}
-
-	v.Version = ""
 
 	a.render(w, status, ui.AdminNightPage(a.site, v, "", ""))
 }
@@ -1362,7 +1371,8 @@ func compareStored(stored ui.AdminScores, sheet *ui.AdminScores) []string {
 
 	for _, row := range stored.Rows {
 		if !onSheet[row.Team] {
-			removed = append(removed, label(row, row.Team))
+			was := strings.Join(rowDiff(row, ui.ScoreRow{Name: row.Name}), ", ")
+			removed = append(removed, label(row, row.Team)+" ("+was+")")
 		}
 	}
 
@@ -1376,7 +1386,7 @@ func compareStored(stored ui.AdminScores, sheet *ui.AdminScores) []string {
 	}
 
 	if len(removed) > 0 {
-		notes = append(notes, "Stored but not on your sheet, so saving removes: "+strings.Join(removed, ", ")+".")
+		notes = append(notes, "Stored but not on your sheet, so saving removes: "+strings.Join(removed, "; ")+".")
 	}
 
 	if len(added) > 0 {
@@ -1476,6 +1486,11 @@ func readSheet(f url.Values) ([]string, []ui.ScoreRow, error) {
 	rounds, rerr := formCount(f, "rounds", maxRounds)
 	filled, ferr := formCount(f, "filled", maxRows)
 	err = errors.Join(err, rerr, ferr)
+
+	// Counts too low for the rest would drop rows or rounds, unseen.
+	if filled > n || f.Has("name"+strconv.Itoa(n)) || f.Has("cap-"+strconv.Itoa(rounds+1)) {
+		err = errors.Join(err, errForm)
+	}
 
 	get := func(name string) string {
 		if !f.Has(name) {
@@ -1604,6 +1619,14 @@ func parseScores(version string, caps []string, rows []ui.ScoreRow) (quiz.Upload
 		total, err := sheetPoints(row.Total, name+", total")
 		if err != nil {
 			return u, err
+		}
+
+		// Only an upload's total may be off by a float sum: NaN is refused
+		// with its row.
+		if total != nil {
+			if _, ok := quiz.Tenths(*total, quiz.MaxPoints*quiz.MaxRounds); !ok {
+				*total = math.NaN()
+			}
 		}
 
 		t.Total = (*quiz.Number)(total)
