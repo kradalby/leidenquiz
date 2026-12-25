@@ -140,13 +140,38 @@ func TestRoundBreakdown(t *testing.T) {
 }
 
 // A quiz published on its own night is the last one, not the next.
-func TestHomeAfterPublish(t *testing.T) {
-	for released, next := range map[bool]string{false: "2026-12-01", true: "2026-12-08"} {
-		d := dbtest.Open(t)
-		dbtest.Night(t, d, "2026-12-01", released, dbtest.Score{Team: "A", Points: 5})
-		_, h := newServer(t, d)
+func TestNextAfterPublish(t *testing.T) {
+	for name, tt := range map[string]struct {
+		released  bool
+		cancelled string
+		next      string
+		skipped   string // the date the page says has no quiz
+	}{
+		"not published":           {false, "", "1 December", ""},
+		"published":               {true, "", "8 December", ""},
+		"next week cancelled":     {true, "2026-12-08", "15 December", "8 December"},
+		"published and cancelled": {true, "2026-12-01", "8 December", "1 December"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := dbtest.Open(t)
+			dbtest.Night(t, d, "2026-12-01", tt.released, dbtest.Score{Team: "A", Points: 5})
 
-		require.Contains(t, body(t, get(t, h, "/")), `"startDate":"`+next+`T20:00:00`)
+			if tt.cancelled != "" {
+				require.NoError(t, d.EnsureNight(t.Context(), tt.cancelled))
+				require.NoError(t, d.SetSchedule(t.Context(), dbsqlc.SetScheduleParams{Date: tt.cancelled, Cancelled: 1}))
+			}
+
+			_, h := newServer(t, d)
+			home := body(t, get(t, h, "/"))
+			require.Contains(t, home, "Tuesday "+tt.next+", 20:00")
+			require.Contains(t, body(t, get(t, h, "/llms.txt")), "Next quiz: Tuesday "+tt.next+" 2026, 20:00")
+
+			if tt.skipped == "" {
+				require.NotContains(t, home, "No quiz on")
+			} else {
+				require.Contains(t, home, "No quiz on Tuesday "+tt.skipped+".")
+			}
+		})
 	}
 }
 

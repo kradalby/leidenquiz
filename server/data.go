@@ -41,27 +41,33 @@ func str(n sql.NullString) *string {
 // cancellations; overrides are loaded for exactly that span.
 const lookahead = 5 * 53
 
-// overrides reads the stored nights from today on.
-func overrides(ctx context.Context, q *dbsqlc.Queries, today string) (map[string]quiz.Override, error) {
-	from, err := time.Parse(time.DateOnly, today)
+// overrides reads the stored nights from today on, and the first date the
+// next quiz can be on: once tonight's is published, it is the last one.
+func overrides(ctx context.Context, q *dbsqlc.Queries, today string) (out map[string]quiz.Override, from string, err error) {
+	day, err := time.Parse(time.DateOnly, today)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	rows, err := q.ListNightsBetween(ctx, dbsqlc.ListNightsBetweenParams{
 		FromDate: today,
-		ToDate:   from.AddDate(0, 0, 7*lookahead+7).Format(time.DateOnly),
+		ToDate:   day.AddDate(0, 0, 7*lookahead+7).Format(time.DateOnly),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("nights: %w", err)
+		return nil, "", fmt.Errorf("nights: %w", err)
 	}
 
-	out := make(map[string]quiz.Override, len(rows))
+	from = today
+	out = make(map[string]quiz.Override, len(rows))
 	for _, n := range rows {
 		out[n.Date] = quiz.Override{Start: str(n.StartTime), Room: str(n.Room), Note: str(n.Note), Cancelled: n.Cancelled != 0}
+
+		if n.Date == today && n.Released != 0 && n.Cancelled == 0 {
+			from = day.AddDate(0, 0, 1).Format(time.DateOnly)
+		}
 	}
 
-	return out, nil
+	return out, from, nil
 }
 
 // seasons is the newest year with public results, or this year on an empty

@@ -232,24 +232,12 @@ func (s *Server) buildHome(ctx context.Context, q *dbsqlc.Queries) (*elem.Elemen
 
 	today := quiz.Today(s.now())
 
-	ov, err := overrides(ctx, q, today)
+	ov, from, err := overrides(ctx, q, today)
 	if err != nil {
 		return nil, err
 	}
 
 	d := defaults(st)
-
-	// Once tonight's quiz is published it is the last one, not the next.
-	from := today
-
-	n, err := q.GetNight(ctx, today)
-	if err != nil && !isNoRows(err) {
-		return nil, fmt.Errorf("tonight: %w", err)
-	}
-
-	if n.Released != 0 && n.Cancelled == 0 {
-		from = quiz.Today(s.now().AddDate(0, 0, 1))
-	}
 
 	first, err := quiz.Occurrences(d, ov, from, 1)
 	if err != nil {
@@ -520,14 +508,12 @@ func (s *Server) llms(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 
-		today := quiz.Today(s.now())
-
-		ov, err := overrides(ctx, q, today)
+		ov, from, err := overrides(ctx, q, quiz.Today(s.now()))
 		if err != nil {
 			return err
 		}
 
-		next, ok, err := quiz.Next(defaults(st), ov, today, lookahead)
+		next, ok, err := quiz.Next(defaults(st), ov, from, lookahead)
 		if err != nil {
 			return err
 		}
