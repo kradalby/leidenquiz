@@ -19,8 +19,12 @@ import (
 // one space and trimmed, then NFC, case-folded and NFC again. The first NFC
 // orders combining marks before folding turns some into letters.
 func Key(name string) string {
-	return norm.NFC.String(cases.Fold().String(norm.NFC.String(strings.Join(strings.Fields(name), " "))))
+	return norm.NFC.String(cases.Fold().String(norm.NFC.String(Spaced(name))))
 }
+
+// Spaced is a name as a team is called: no space around it, one between
+// words.
+func Spaced(name string) string { return strings.Join(strings.Fields(name), " ") }
 
 // MaxName bounds a team name.
 const MaxName = 200
@@ -69,13 +73,15 @@ func (p *Players) UnmarshalJSON(b []byte) error {
 		return err
 	}
 
-	// A number is kept as written, and anything else too, for Plan to
-	// refuse with its row: a decode error would not say which team.
+	// Anything else is kept as written, for Plan to refuse with its row: a
+	// decode error would not say which team.
 	switch v := v.(type) {
 	case string:
 		*p = Players(v)
 	case nil:
 		*p = ""
+	case float64: // 4.0 is what pandas writes for a column with a blank
+		*p = Players(strconv.FormatFloat(v, 'f', -1, 64))
 	default:
 		*p = Players(b)
 	}
@@ -88,8 +94,8 @@ func (p *Players) UnmarshalJSON(b []byte) error {
 type Scores map[string]float64
 
 // badScores is the key for scores that are not an object. It is no round,
-// and a value that is not a number becomes NaN, so Plan refuses either with
-// its row: a decode error would not say which team.
+// and a value that is not a number, or a null under a key that is no round,
+// becomes NaN, so Plan refuses each with its row: a decode error would not say which team.
 const badScores = "scores"
 
 func (s *Scores) UnmarshalJSON(b []byte) error {
@@ -114,6 +120,9 @@ func (s *Scores) UnmarshalJSON(b []byte) error {
 	for k, x := range m {
 		switch x := x.(type) {
 		case nil:
+			if r, ok := roundNumber(k); !ok || r > MaxRounds {
+				(*s)[k] = math.NaN()
+			}
 		case float64:
 			(*s)[k] = x
 		default:
@@ -314,8 +323,8 @@ func badConfig(c *Config) bool {
 
 	// Zero or less is unset.
 	badCap := func(p float64) bool {
-		_, ok := toTenths(p, MaxPoints)
-		return p > 0 && !ok
+		tenths, ok := Tenths(p, MaxPoints)
+		return p > 0 && (!ok || tenths == 0)
 	}
 
 	bad := c.Rounds < 0 || c.Rounds > MaxRounds || c.QuestionsPerRound > MaxPoints || badCap(c.MaxPoints)
@@ -340,7 +349,7 @@ func newTeam(l *Line, m Match, key string) *Problem {
 
 	// The spelling as sent answers to the new team only when asked: a typo
 	// must not become an alias.
-	l.Team, l.How, l.Remember = strings.TrimSpace(display), "new", m.Remember && Key(display) != key
+	l.Team, l.How, l.Remember = Spaced(display), "new", m.Remember && Key(display) != key
 
 	return nil
 }
@@ -415,7 +424,7 @@ func score(t UploadTeam, n int, caps []int64) (Line, []Problem) {
 		add(Problem{Code: "total_with_scores"})
 	case t.Total != nil:
 		// A night with no round count may still have had every round.
-		tenths, ok := toTenths(*t.Total, float64(MaxPoints*cmp.Or(n, MaxRounds)))
+		tenths, ok := Tenths(*t.Total, float64(MaxPoints*cmp.Or(n, MaxRounds)))
 		if !ok {
 			add(Problem{Code: "bad_score"})
 		}
@@ -430,7 +439,7 @@ func score(t UploadTeam, n int, caps []int64) (Line, []Problem) {
 				add(Problem{Code: "bad_score"})
 				continue
 			}
-			tenths, ok := toTenths(t.Scores[k], MaxPoints)
+			tenths, ok := Tenths(t.Scores[k], MaxPoints)
 			if r > MaxRounds {
 				ok = false
 			}
@@ -458,10 +467,10 @@ func roundNumber(k string) (int, bool) {
 	return r, err == nil && r >= 1 && strconv.Itoa(r) == k
 }
 
-// toTenths refuses negatives, more than most and anything finer than one
+// Tenths is points in tenths. It refuses negatives, more than most and anything finer than one
 // decimal. The tolerance only absorbs binary rounding, as in 7.6*10; a
 // value like 7.60000001 is refused, not rounded.
-func toTenths(f, most float64) (int64, bool) {
+func Tenths(f, most float64) (int64, bool) {
 	t := math.Round(f * 10)
 	if !(f >= 0 && f <= most) || math.Abs(f*10-t) > 1e-9 {
 		return 0, false

@@ -331,7 +331,7 @@ func TestPlanEmpty(t *testing.T) {
 // qlimaster writes "" for an unknown headcount; a bad one is Plan's to report.
 func TestUploadPlayersJSON(t *testing.T) {
 	for in, want := range map[string]Players{
-		`{"players":"4"}`: "4", `{"players":4}`: "4", `{"players":""}`: "", `{"players":null}`: "", `{"players":"four"}`: "four",
+		`{"players":"4"}`: "4", `{"players":4}`: "4", `{"players":4.0}`: "4", `{"players":4.5}`: "4.5", `{"players":""}`: "", `{"players":null}`: "", `{"players":"four"}`: "four",
 	} {
 		var team UploadTeam
 		require.NoError(t, json.Unmarshal([]byte(in), &team), in)
@@ -443,4 +443,25 @@ func TestPlanWrongTypes(t *testing.T) {
 		{Row: 3, Code: "bad_score"},
 		{Row: 4, Code: "bad_players"},
 	}, problems)
+}
+
+func TestPlanNullBadKey(t *testing.T) {
+	for _, k := range []string{"03", "31", "x"} {
+		var u Upload
+		require.NoError(t, json.Unmarshal([]byte(`{"teams":[{"name":"A","match":{"new":true},"scores":{"1":7,"`+k+`":null}}]}`), &u))
+		_, _, problems := Plan(u, nil, nil)
+		require.NotEmpty(t, problems, k)
+		require.Equal(t, "bad_score", problems[0].Code, k)
+	}
+}
+
+func TestPlanTinyCap(t *testing.T) {
+	_, _, problems := Plan(Upload{Config: &Config{MaxPoints: 1e-12}, Teams: []UploadTeam{{Name: "A", Match: &Match{New: true}, Scores: Scores{"1": 0}}}}, nil, nil)
+	require.Equal(t, []Problem{{Code: "bad_config"}}, problems)
+}
+
+func TestSpaced(t *testing.T) {
+	l, _, problems := Plan(Upload{Teams: []UploadTeam{{Name: "geen idee", Match: &Match{New: true, Name: " Geen   Idee "}, Scores: Scores{"1": 1}}}}, nil, nil)
+	require.Empty(t, problems)
+	require.Equal(t, "Geen Idee", l[0].Team)
 }
