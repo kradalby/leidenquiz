@@ -99,6 +99,8 @@ type AdminScores struct {
 	// Flash and Problem answer the last Show or Save, on the sheet, which is
 	// where the browser lands.
 	Flash, Problem string
+	// Pick is the stored winner of a tie for first, "" for none.
+	Pick string
 	// Live is a published night: a save is public at once.
 	Live bool
 }
@@ -577,9 +579,9 @@ func scoresForm(base string, s AdminScores) elem.Node {
 		}
 
 		// A row with round scores has their sum as its total, shown and
-		// never sent.
+		// never sent: sum says so, or a total lost on the way looks the same.
 		if sum, ok := roundSum(r.Rounds); ok && r.Total == "" {
-			cells = append(cells, elem.Td(attrs.Props{attrs.Class: "p-1 px-2 text-right tabular-nums"}, elem.Text(sum)))
+			cells = append(cells, elem.Td(attrs.Props{attrs.Class: "p-1 px-2 text-right tabular-nums"}, elem.Text(sum), hidden("sum"+n, "1")))
 		} else {
 			cells = append(cells, input("total"+n, r.Total, label+" total", cellClass, number))
 		}
@@ -615,6 +617,10 @@ func scoresForm(base string, s AdminScores) elem.Node {
 	top := messages(s.Flash, s.Problem)
 	if s.Live {
 		top = append(top, note("This night is published: saving changes the site at once."))
+	}
+
+	if s.Pick != "" {
+		top = append(top, note(s.Pick+" is picked as the winner of the tie for first. Saving drops the pick unless the same teams tie."))
 	}
 
 	// #scores: a redraw, by Show or by Enter in a cell, lands back on the

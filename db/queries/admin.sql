@@ -1,6 +1,8 @@
 -- name: UpdateSettings :exec
+-- Renews the version too: publishing records the venue, room and time.
 UPDATE settings SET weekday = ?, start_time = ?, fee_cents = ?, arrive_note = ?, venue_name = ?,
-  venue_address = ?, map_url = ?, booking_url = ?, default_room = ?, upload_prompt = ?
+  venue_address = ?, map_url = ?, booking_url = ?, default_room = ?, upload_prompt = ?,
+  version = lower(hex(randomblob(16)))
 WHERE id = 1;
 
 -- name: EnsureNight :exec

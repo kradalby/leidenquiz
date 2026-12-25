@@ -24,9 +24,8 @@ reach it, stop and tell the user.
    new table, and ask again.
 
 `version` is one value for the whole admin. Any admin change to scores,
-teams, aliases, tie-breaks, publishing or a night's details renews it
-(settings do not), so
-a dry run only stays good while nobody edits anything.
+teams, aliases, tie-breaks, publishing, a night's details or the settings
+renews it, so a dry run only stays good while nobody edits anything.
 
 The night's public page is `{base}/rounds/{date}`, and works only once the
 user has published the night at `{admin}/admin/nights/{date}`. Give the user
@@ -103,7 +102,7 @@ have a field twice, such as one round with two scores, or `scores` beside
 
 Name resolution for each team, in order:
 
-1. `match.team_id` → that team, even with `match.new`. `remember: true` also adds the spelling as
+1. `match.team_id`, when not 0 → that team, even with `match.new`. `remember: true` also adds the spelling as
    an alias. Aliases are a high bar (see "Matching policy"). `match.name`
    is ignored here: rename an existing team in the admin.
 2. `match.new` → a new team. `match.name` is its display name, with the
@@ -129,10 +128,10 @@ Other rules:
 - `scores` keys are round numbers from `"1"` to `"30"`, written plainly
   (`"03"` is refused). A missing key or `null` means unrecorded: leave a
   blank cell's key out. A bad key is refused even with `null`. An explicit `0` means zero: keep it. At most one decimal; 0 to 1000. A row whose scores are all
-  `null` has no scores. A score that is not a number (`"9"`), or `scores`
+  `null`, or whose `scores` is `null` or `{}`, has no scores. A score that is not a number (`"9"`), or `scores`
   that is not an object, is `bad_score` on its row. Numbers are read as 64-bit
   floats; one too large for that is out of range.
-- `total` is allowed only without `scores` (totals-only archive rows), at
+- `total` is allowed only on a row that has no scores (totals-only archive rows), at
   most 1000 per round of the night (30 rounds when it has no round count).
   It may be off by the rounding of a float sum (`54.50000000000001`); scores
   and caps may not. Without `total` it is the sum of the rounds.
@@ -160,7 +159,7 @@ Other rules:
 - An upload replaces the whole night. To upload a night again, rows for
   teams the first upload created must use their `match.team_id` or their
   name as now stored: `match.new` again is `duplicate_team`.
-- `total` and `scores` together are refused. When the file's own total is
+- `total` together with a recorded score is refused. When the file's own total is
   not the sum of its rounds, send the rounds and tell the user.
 - Ties: teams with 7 or more players cannot win, so "first" is the top score
   among the others. Teams tied for first with no pick share the win. The response's
@@ -271,7 +270,7 @@ stop and tell the user.
 | 422  | `bad_name`          | A name is over 200 characters or has control characters.                                   |
 | 422  | `no_teams`          | `teams` is empty.                                                                          |
 | 422  | `too_many_teams`    | More than 200 teams.                                                                       |
-| 422  | `no_scores`         | A row has neither `scores` nor `total`.                                                    |
+| 422  | `no_scores`         | A row has neither a score nor `total`.                                                     |
 | 422  | `total_with_scores` | A row has both.                                                                            |
 | 422  | `bad_score`         | Out of range, more than one decimal, or a bad round key.                                   |
 | 422  | `bad_config`        | Rounds or a cap out of range or no number, or a bad or too high `round_max_points` key.    |

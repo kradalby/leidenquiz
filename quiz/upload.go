@@ -492,10 +492,11 @@ func totalTenths(f, most float64) (int64, bool) {
 	return Tenths(f, most)
 }
 
-var typedPoints = regexp.MustCompile(`^[0-9]{1,5}([.,][0-9]+)?$`)
+var typedPoints = regexp.MustCompile(`^[0-9]{1,5}([.,][0-9]0*)?$`)
 
-// ParsePoints reads a score as a person types it: a plain decimal, comma or
-// point.
+// ParsePoints reads a score as a person types it: comma or point, and at
+// most one decimal. It looks at the text, since a float may round the rest
+// away.
 func ParsePoints(s string) (float64, bool) {
 	s = strings.TrimSpace(s)
 	if !typedPoints.MatchString(s) {

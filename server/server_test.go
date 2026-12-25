@@ -139,6 +139,16 @@ func TestRoundBreakdown(t *testing.T) {
 	require.NotContains(t, body(t, get(t, h, "/rounds/2026-11-17")), "<abbr", "no rounds, no round columns")
 }
 
+// 11 out of 10 is perfect too.
+func TestRoundOverMaximum(t *testing.T) {
+	d := dbtest.Open(t)
+	dbtest.Night(t, d, "2026-11-24", true, dbtest.Score{Team: "Alpha", Points: 20, Rounds: []float64{11, 9}})
+	require.NoError(t, d.SetRoundCaps(t.Context(), dbsqlc.SetRoundCapsParams{RoundCaps: sql.NullString{String: "[100,100]", Valid: true}, Date: "2026-11-24"}))
+	_, h := newServer(t, d)
+
+	require.Equal(t, 1, strings.Count(body(t, get(t, h, "/rounds/2026-11-24")), `title="Perfect round"`))
+}
+
 func TestTiedNights(t *testing.T) {
 	d := dbtest.Open(t)
 	dbtest.Night(t, d, "2026-11-24", true,

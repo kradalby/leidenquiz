@@ -299,6 +299,7 @@ func TestPlanPlayers(t *testing.T) {
 		big     bool
 		bad     bool
 	}{
+		{"6", false, false},
 		{"7", true, false},
 		{"4", false, false},
 		{"", false, false},

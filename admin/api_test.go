@@ -523,6 +523,7 @@ func TestAPIReportsLiveNight(t *testing.T) {
 	_, rep = f.put(t, "2026-11-24", "", team{"teams": []team{known("A", 5)}})
 	require.True(t, rep.Saved)
 	require.True(t, rep.Released)
+	require.Equal(t, int64(2), rep.Replaces)
 
 	_, rep = f.put(t, "2026-11-17", "?dry_run=1", team{"teams": []team{known("A", 5)}})
 	require.False(t, rep.Released)
@@ -631,4 +632,18 @@ func TestAPINewNightOnce(t *testing.T) {
 
 	w, _ = f.put(t, "2026-11-24", "", team{"teams": []team{known("A", 6)}, "version": body["version"]})
 	require.Equal(t, http.StatusConflict, w.Code)
+}
+
+func TestAPINoScores(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Team(t, f.db, "A")
+
+	for _, empty := range []any{nil, team{}, team{"1": nil}} {
+		w, rep := f.put(t, "2026-11-24", "?dry_run=1", team{"teams": []team{{"name": "A", "scores": empty}}})
+		require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+		require.Equal(t, "no_scores", rep.Errors[0].Code)
+
+		w, _ = f.put(t, "2026-11-24", "?dry_run=1", team{"teams": []team{{"name": "A", "scores": empty, "total": 5, "match": team{"team_id": 0}}}})
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	}
 }

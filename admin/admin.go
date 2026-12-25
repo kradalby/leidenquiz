@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -573,6 +572,10 @@ func (a *Admin) nightView(r *http.Request, date string) (ui.AdminNight, error) {
 			for _, r := range nr {
 				if slices.Contains(leaders, r.TeamID) {
 					v.Tied = append(v.Tied, ui.TeamChoice{ID: r.TeamID, Name: r.Team})
+
+					if r.TeamID == v.Tiebreak {
+						v.Scores.Pick = r.Team
+					}
 				}
 			}
 		}
@@ -1257,12 +1260,6 @@ func (a *Admin) scoresAgain(w http.ResponseWriter, r *http.Request, date string,
 	if fresh {
 		v.Scores.Version = stored.Version
 		notes = append(notes, compareStored(stored, &v.Scores)...)
-
-		for _, t := range v.Tied {
-			if t.ID == v.Tiebreak {
-				notes = append(notes, "Picked now as the winner of the tie: "+t.Name+". Saving drops the pick unless the same teams tie.")
-			}
-		}
 	}
 
 	// Problems count rows from 1 without the removed ones, as parseScores does.
@@ -1294,7 +1291,8 @@ func (a *Admin) scoresAgain(w http.ResponseWriter, r *http.Request, date string,
 	text := strings.Join(notes, " ")
 
 	switch {
-	case v.Future || v.Cancelled: // no sheet to show it on
+	case v.Future || v.Cancelled: // no sheet to show it on, so all is as stored
+		v.Version = stored.Version
 		a.render(w, status, ui.AdminNightPage(a.site, v, "", text))
 
 		return
@@ -1479,20 +1477,20 @@ func problemText(p quiz.Problem) string {
 	return p.Code
 }
 
-// readSheet reads the editor's maximums and rows as typed. A field the page
-// always has must be there: one lost on the way is not one that was cleared.
+// readSheet reads the editor's maximums and rows as typed. It must have
+// exactly the fields of a page of its size, each once: one lost on the way is
+// not one that was cleared, and one too many would be dropped, unseen.
 func readSheet(f url.Values) ([]string, []ui.ScoreRow, error) {
 	n, err := formCount(f, "rows", maxRows)
 	rounds, rerr := formCount(f, "rounds", maxRounds)
 	filled, ferr := formCount(f, "filled", maxRows)
 	err = errors.Join(err, rerr, ferr)
 
-	// Counts too low for the rest would drop rows or rounds, unseen.
-	if filled > n || f.Has("name"+strconv.Itoa(n)) || f.Has("cap-"+strconv.Itoa(rounds+1)) {
-		err = errors.Join(err, errForm)
-	}
+	known := map[string]bool{"form": true, "version": true, "rows": true, "rounds": true, "filled": true, "show": true, "show-rows": true, "show-rounds": true}
 
 	get := func(name string) string {
+		known[name] = true
+
 		if !f.Has(name) {
 			err = errors.Join(err, errForm)
 		}
@@ -1509,14 +1507,31 @@ func readSheet(f url.Values) ([]string, []ui.ScoreRow, error) {
 		n := strconv.Itoa(i)
 		row := ui.ScoreRow{
 			Name: get("name" + n), Team: get("team" + n), Players: get("players" + n),
-			Total: f.Get("total" + n), // a computed one is not sent
-			Spare: i >= filled, Remove: f.Get("remove"+n) != "", Rounds: make([]string, rounds),
+			Spare: i >= filled, Remove: f.Has("remove" + n), Rounds: make([]string, rounds),
 		}
+
+		if row.Remove && get("remove"+n) != "1" {
+			err = errors.Join(err, errForm)
+		}
+
+		// A computed total is not sent.
+		if f.Has("sum" + n) {
+			known["sum"+n] = true
+		} else {
+			row.Total = get("total" + n)
+		}
+
 		for k := range row.Rounds {
 			row.Rounds[k] = get("r" + n + "-" + strconv.Itoa(k+1))
 		}
 
 		rows[i] = row
+	}
+
+	for name, values := range f {
+		if !known[name] || len(values) != 1 {
+			err = errors.Join(err, errForm)
+		}
 	}
 
 	return caps, rows, err
@@ -1560,7 +1575,7 @@ func sheetPoints(s, where string) (p *float64, err error) {
 
 	v, ok := quiz.ParsePoints(s)
 	if !ok {
-		err = inputError(fmt.Sprintf("%s: %q is not a score.", where, s))
+		err = inputError(fmt.Sprintf("%s: %q is not a score. Write a number with at most one decimal.", where, s))
 	}
 
 	return &v, err
@@ -1619,14 +1634,6 @@ func parseScores(version string, caps []string, rows []ui.ScoreRow) (quiz.Upload
 		total, err := sheetPoints(row.Total, name+", total")
 		if err != nil {
 			return u, err
-		}
-
-		// Only an upload's total may be off by a float sum: NaN is refused
-		// with its row.
-		if total != nil {
-			if _, ok := quiz.Tenths(*total, quiz.MaxPoints*quiz.MaxRounds); !ok {
-				*total = math.NaN()
-			}
 		}
 
 		t.Total = (*quiz.Number)(total)

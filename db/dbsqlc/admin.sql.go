@@ -702,7 +702,8 @@ func (q *Queries) TeamStats(ctx context.Context) ([]TeamStatsRow, error) {
 
 const updateSettings = `-- name: UpdateSettings :exec
 UPDATE settings SET weekday = ?, start_time = ?, fee_cents = ?, arrive_note = ?, venue_name = ?,
-  venue_address = ?, map_url = ?, booking_url = ?, default_room = ?, upload_prompt = ?
+  venue_address = ?, map_url = ?, booking_url = ?, default_room = ?, upload_prompt = ?,
+  version = lower(hex(randomblob(16)))
 WHERE id = 1
 `
 
@@ -719,6 +720,7 @@ type UpdateSettingsParams struct {
 	UploadPrompt string `db:"upload_prompt"`
 }
 
+// Renews the version too: publishing records the venue, room and time.
 func (q *Queries) UpdateSettings(ctx context.Context, arg UpdateSettingsParams) error {
 	_, err := q.db.ExecContext(ctx, updateSettings,
 		arg.Weekday,

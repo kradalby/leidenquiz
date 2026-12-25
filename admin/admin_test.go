@@ -118,6 +118,10 @@ func fillSheet(v url.Values) {
 		n := strconv.Itoa(i)
 
 		names = append(names, "name"+n, "team"+n, "players"+n)
+		if !v.Has("sum" + n) {
+			names = append(names, "total"+n)
+		}
+
 		for k := 1; k <= rounds; k++ {
 			names = append(names, "r"+n+"-"+strconv.Itoa(k))
 		}
@@ -742,7 +746,7 @@ func TestScoresFormNewNightRounds(t *testing.T) {
 
 	page = f.get(t, "/admin/nights/2026-11-24").Body.String()
 	require.Contains(t, page, `id="show-rounds" max="30" min="5"`)
-	require.Contains(t, page, `<td class="p-1 px-2 text-right tabular-nums">25</td>`, "the total of round scores is shown")
+	require.Contains(t, page, `<td class="p-1 px-2 text-right tabular-nums">25<`, "the total of round scores is shown")
 	require.NotContains(t, page, `name="total0"`, "and not sent")
 	require.Contains(t, page, `action="/admin/nights/2026-11-24/scores#scores"`, "a redraw lands on the sheet")
 
@@ -1490,14 +1494,47 @@ func TestScoresFormStaleShowsLosses(t *testing.T) {
 
 	page := f.raw(t, http.MethodPost, night+"/scores", "application/x-www-form-urlencoded", strings.NewReader(sheet.Encode())).Body.String()
 	require.Contains(t, page, "(round 1: 8.8).")
-	require.Contains(t, page, "Picked now as the winner of the tie: Alpha.")
+	require.Contains(t, page, "Alpha is picked as the winner of the tie")
+}
+
+// Publishing records the venue as the page showed it.
+func TestPublishAfterSettingsChange(t *testing.T) {
+	const night = "/admin/nights/2026-11-24"
+
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 5})
+
+	old := formFields(t, f.get(t, night).Body.String(), night+"/publish")
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/settings", "settings", validSettings()).Code)
+
+	w := f.post(t, night+"/publish", "publish", old)
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Zero(t, f.night(t, "2026-11-24").Released)
+
+	// The refused page is as stored, so its own form may act.
+	again := formFields(t, w.Body.String(), night+"/publish")
+	require.Equal(t, http.StatusSeeOther, f.post(t, night+"/publish", "publish", again).Code)
+}
+
+// A page without a sheet hides nothing, so it may act.
+func TestScoresFormCancelledNight(t *testing.T) {
+	const night = "/admin/nights/2026-11-24"
+
+	f := newAdmin(t)
+	sheet := formFields(t, f.get(t, night).Body.String(), night+"/scores")
+	require.Equal(t, http.StatusSeeOther, f.post(t, night+"/schedule", "schedule", url.Values{"cancelled": {"1"}}).Code)
+
+	sheet.Set("name0", "A")
+	w := f.post(t, night+"/scores", "scores", sheet)
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Equal(t, f.version(t), formFields(t, w.Body.String(), night+"/delete").Get("version"))
 }
 
 func TestScoresFormTypedTotalIsExact(t *testing.T) {
 	f := newAdmin(t)
 	dbtest.Team(t, f.db, "A")
 
-	for _, total := range []string{"999.999999999999", "7.60000000000001", "1000.000000000001"} {
+	for _, total := range []string{"999.999999999999", "7.60000000000000001", "1000.00000000000000001", "7.55"} {
 		w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{"rows": {"1"}, "rounds": {"0"}, "name0": {"A"}, "total0": {total}})
 		require.Equal(t, http.StatusUnprocessableEntity, w.Code, total)
 	}
@@ -1569,10 +1606,20 @@ func TestScoresFormIncomplete(t *testing.T) {
 		}
 	}
 
-	// A count too low would drop what follows.
-	for name, value := range map[string]string{"rows": "0", "rounds": "1"} {
+	// A count too low, a field no page of this size has, or one sent twice
+	// would drop something.
+	for name, change := range map[string]func(v url.Values){
+		"rows":       func(v url.Values) { v.Set("rows", "0"); v.Set("filled", "0") },
+		"rounds":     func(v url.Values) { v.Set("rounds", "1") },
+		"rounds gap": func(v url.Values) { v.Set("rounds", "1"); v.Del("cap-2") },
+		"far row":    func(v url.Values) { v.Set("name40", "B") },
+		"twice":      func(v url.Values) { v.Add("r0-2", "8") },
+		"remove=0":   func(v url.Values) { v.Set("remove0", "0") },
+		"total":      func(v url.Values) { v.Del("total1") },
+	} {
 		v := formFields(t, page, night+"/scores")
-		v.Set(name, value)
+		change(v)
+
 		w := f.raw(t, http.MethodPost, night+"/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
 		require.Equal(t, http.StatusBadRequest, w.Code, name)
 	}
