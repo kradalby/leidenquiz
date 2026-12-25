@@ -1369,9 +1369,13 @@ func compareStored(stored ui.AdminScores, sheet *ui.AdminScores) []string {
 			id = ids[quiz.Key(row.Name)]
 		}
 
+		// It is not that team's row yet: a result stored for the team is still
+		// lost if the name is changed, so it stays in the list of those.
 		if row.Team == "new" && id != "" {
 			same = false
 			sheet.Rows[i].Problems = append(sheet.Rows[i].Problems, "Not a new team: the name is "+teams[id]+"'s now. Pick that team or change the name.")
+
+			continue
 		}
 
 		old, ok := rows[id]

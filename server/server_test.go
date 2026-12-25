@@ -135,6 +135,7 @@ func TestRoundBreakdown(t *testing.T) {
 
 	b := body(t, get(t, h, "/rounds/2026-11-24"))
 	require.Equal(t, 2, strings.Count(b, `title="Perfect round"`), "against each round's own maximum")
+	require.Contains(t, b, "is a perfect round", "the legend")
 	require.Contains(t, b, `<abbr title="Round 8">R8</abbr>`)
 	require.Contains(t, body(t, get(t, h, "/")), `href="/rounds/2026-11-24"`)
 	require.NotContains(t, body(t, get(t, h, "/rounds/2026-11-17")), "<abbr", "no rounds, no round columns")

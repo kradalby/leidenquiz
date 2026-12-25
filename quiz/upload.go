@@ -370,18 +370,17 @@ func newTeam(l *Line, m Match, key string) *Problem {
 // round to cap is likely a misnumbering. Zero or less is unset, as
 // qlimaster writes 0 for unset.
 func capPast(c *Config, n int) int {
-	first := 0
 	if c == nil {
-		return first
+		return 0
 	}
 
-	for k, p := range c.RoundMaxPoints {
-		if r, _ := roundNumber(k); r > n && p > 0 && (first == 0 || r < first) {
-			first = r
+	for r := n + 1; r <= MaxRounds; r++ {
+		if c.RoundMaxPoints[strconv.Itoa(r)] > 0 {
+			return r
 		}
 	}
 
-	return first
+	return 0
 }
 
 // claims is the keys a line takes for its team: a new team's name key and

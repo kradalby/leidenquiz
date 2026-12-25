@@ -1180,6 +1180,10 @@ func TestRenameCollision(t *testing.T) {
 		w := f.post(t, teamPath(a, "rename"), "rename", url.Values{"name": {name}})
 		require.Equal(t, http.StatusUnprocessableEntity, w.Code, name)
 		require.Contains(t, w.Body.String(), `role="alert"`)
+
+		if name == " " {
+			require.Contains(t, w.Body.String(), "Name is required")
+		}
 	}
 
 	require.Zero(t, f.changed)
@@ -1756,6 +1760,10 @@ func TestScoresFormSizes(t *testing.T) {
 		require.Equal(t, rounds, again.Get("rounds"), typed)
 		require.Equal(t, "32", again.Get("rows"))
 	}
+
+	sheet.Set("show-rows", "NaN")
+	again := formFields(t, f.post(t, night+"/scores", "scores", sheet).Body.String(), night+"/scores")
+	require.Equal(t, sheet.Get("rows"), again.Get("rows"))
 }
 
 // Saving another field from the page as shown keeps the prompt.
@@ -1940,6 +1948,7 @@ func TestScoresFormStaleMatch(t *testing.T) {
 	w = f.post(t, "/admin/nights/2026-11-24/scores", "scores", taken)
 	require.Contains(t, html.UnescapeString(w.Body.String()), "Not a new team: the name is Beta's now.")
 	require.NotContains(t, w.Body.String(), "is the same as what is stored")
+	require.Contains(t, w.Body.String(), "saving removes: Red (Beta) (round 1: 9)", "it does once the name is changed")
 
 	_, rep = f.put(t, "2026-11-24", "", team{"teams": []team{known(" Red ", 9)}})
 	require.True(t, rep.Saved)

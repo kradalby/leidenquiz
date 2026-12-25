@@ -228,6 +228,7 @@ func TestPlanBounds(t *testing.T) {
 		{"far cap key", &Config{RoundMaxPoints: map[string]Number{"31": 12}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
 		{"cap past the rounds", &Config{Rounds: 8, RoundMaxPoints: map[string]Number{"9": 10}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config", Round: 9}}, nil},
 		{"first of the caps past the rounds", &Config{RoundMaxPoints: map[string]Number{"2": 10, "3": 10, "4": 10, "5": 10, "6": 10, "7": 10, "8": 10, "9": 10}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config", Round: 2}}, nil},
+		{"cap on the last round there can be", &Config{RoundMaxPoints: map[string]Number{"30": 10}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config", Round: MaxRounds}}, nil},
 		{"cap past the scored rounds", &Config{RoundMaxPoints: map[string]Number{"2": 10}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config", Round: 2}}, nil},
 		{"unset cap past the rounds", &Config{Rounds: 1, RoundMaxPoints: map[string]Number{"2": 0}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, []int64{100}},
 		{"almost one decimal", nil, UploadTeam{Name: "Dark Horse", Scores: scores(7.60000001)}, []Problem{{Row: 1, Code: "bad_score", Round: 1}}, nil},
