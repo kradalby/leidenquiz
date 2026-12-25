@@ -159,8 +159,9 @@ Other rules:
 - An upload replaces the whole night. To upload a night again, rows for
   teams the first upload created must use their `match.team_id` or their
   name as now stored: `match.new` again is `duplicate_team`.
-- `total` beside `scores` that hold anything but `null` is
-  `total_with_scores`, also when those scores are bad. When the file's own total is
+- `total` goes with `scores` only when those are `null`, `{}` or `null` under
+  good round keys. Anything else beside it, a bad key or value too, is
+  `total_with_scores`. When the file's own total is
   not the sum of its rounds, send the rounds and tell the user.
 - Ties: teams with 7 or more players cannot win, so "first" is the top score
   among the others. Teams tied for first with no pick share the win. The response's

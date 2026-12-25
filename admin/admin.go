@@ -99,14 +99,10 @@ func (a *Admin) Handler() http.Handler {
 	return m
 }
 
-const (
-	// maxForm bounds a form body; the largest but scores, a night's music,
-	// is a few KB.
-	maxForm = 64 << 10
-	// maxScoresForm fits the largest scores sheet: maxRows of maxRounds, with
-	// names of quiz.MaxName multibyte characters, all percent-encoded.
-	maxScoresForm = 1 << 20
-)
+// maxForm bounds a form body. It fits the largest, a scores sheet: maxRows of
+// maxRounds, with names of quiz.MaxName multibyte characters, all
+// percent-encoded.
+const maxForm = 1 << 20
 
 // posted parses the form before anything opens a transaction, and refuses a
 // body that is not the named form: an empty or unreadable POST must never
@@ -120,12 +116,7 @@ func (a *Admin) posted(form string, next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		limit := int64(maxForm)
-		if form == "scores" {
-			limit = maxScoresForm
-		}
-
-		r.Body = http.MaxBytesReader(w, r.Body, limit)
+		r.Body = http.MaxBytesReader(w, r.Body, maxForm)
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "The form could not be read.", http.StatusBadRequest)
 
@@ -363,7 +354,7 @@ func cents(s string) (int64, error) {
 func settingsVersion(st dbsqlc.Setting) string {
 	st.Version = ""
 
-	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%+v", st)))
+	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%#v", st)))
 }
 
 func settingsView(st dbsqlc.Setting) ui.AdminSettings {
@@ -1374,6 +1365,11 @@ func compareStored(stored ui.AdminScores, sheet *ui.AdminScores) []string {
 			id = ids[quiz.Key(row.Name)]
 		}
 
+		if row.Team == "new" && id != "" {
+			same = false
+			sheet.Rows[i].Problems = append(sheet.Rows[i].Problems, "Not a new team: the name is "+teams[id]+"'s now. Pick that team or change the name.")
+		}
+
 		old, ok := rows[id]
 		if !ok {
 			added = append(added, label(row, id))
@@ -1513,7 +1509,8 @@ func readSheet(f url.Values) ([]string, []ui.ScoreRow, error) {
 	filled, ferr := formCount(f, "filled", n)
 	err = errors.Join(err, rerr, ferr)
 
-	if f.Get("show")+f.Get("save") != "1" { // one button
+	// One button: a Show that lost its field must not save.
+	if f.Has("show") == f.Has("save") || f.Get("show")+f.Get("save") != "1" {
 		err = errors.Join(err, errForm)
 	}
 

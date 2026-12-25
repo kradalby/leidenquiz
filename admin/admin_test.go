@@ -6,6 +6,7 @@ import (
 	"html"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -280,20 +281,33 @@ func TestSettingsIncomplete(t *testing.T) {
 
 // An old page must not put back what another changed, such as the prompt.
 func TestSettingsStale(t *testing.T) {
-	f := newAdmin(t)
-	old := formFields(t, f.get(t, "/admin/settings").Body.String(), "/admin/settings")
-	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/settings", "settings", validSettings()).Code)
+	const target = "/admin/settings"
 
-	stale := validSettings()
-	stale.Set("version", old.Get("version"))
-	stale.Set("upload_prompt", "Typed on an old page.")
-	w := f.post(t, "/admin/settings", "settings", stale)
+	f := newAdmin(t)
+	require.Equal(t, http.StatusSeeOther, f.post(t, target, "settings", validSettings()).Code)
+
+	version := formFields(t, f.get(t, target).Body.String(), target).Get("version")
+
+	// One page changes only the prompt, the other only the venue.
+	one, other := validSettings(), validSettings()
+	one.Set("version", version)
+	one.Set("upload_prompt", "Better prompt.")
+	other.Set("version", version)
+	other.Set("venue", "Typed on an old page")
+
+	require.Equal(t, http.StatusSeeOther, f.post(t, target, "settings", one).Code)
+	w := f.post(t, target, "settings", other)
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
-	require.Contains(t, w.Body.String(), "Typed on an old page.")
+	require.Contains(t, w.Body.String(), "Typed on an old page")
 
 	st, err := f.db.GetSettings(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, "Own prompt.", st.UploadPrompt)
+	require.Equal(t, "Better prompt.", st.UploadPrompt)
+
+	// Text that looks like the next field is no other version.
+	require.NotEqual(t,
+		settingsVersion(dbsqlc.Setting{ArriveNote: "a VenueName:b", VenueName: "c"}),
+		settingsVersion(dbsqlc.Setting{ArriveNote: "a", VenueName: "b VenueName:c"}))
 
 	// An upload leaves the page good.
 	page := formFields(t, f.get(t, "/admin/settings").Body.String(), "/admin/settings").Get("version")
@@ -302,6 +316,31 @@ func TestSettingsStale(t *testing.T) {
 
 	v := validSettings()
 	v.Set("version", page)
+	v.Set("fee", "free")
+	w = f.post(t, target, "settings", v)
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+
+	// Nor does a typing mistake make it old.
+	v.Set("version", formFields(t, w.Body.String(), target).Get("version"))
+	v.Set("fee", "4.50")
+	require.Equal(t, http.StatusSeeOther, f.post(t, target, "settings", v).Code)
+}
+
+// The longest settings fit, however they are encoded.
+func TestSettingsLongest(t *testing.T) {
+	f := newAdmin(t)
+	v := validSettings()
+	v.Set("upload_prompt", strings.Repeat("😀", maxPrompt))
+
+	for _, name := range []string{"arrive", "venue", "address", "room"} {
+		v.Set(name, strings.Repeat("😀", maxText))
+	}
+
+	for _, name := range []string{"map", "booking"} {
+		v.Set(name, "https://maps.example/"+strings.Repeat("😀", 490))
+	}
+
+	require.Greater(t, len(v.Encode()), 64<<10)
 	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/settings", "settings", v).Code)
 }
 
@@ -700,9 +739,7 @@ func TestScoresFormRows(t *testing.T) {
 
 	// show presses Show on page with the fields set as typed.
 	show := func(page string, typed url.Values) string {
-		v := formFields(t, page, "/admin/nights/2026-11-24/scores")
-		v.Set("show", "1")
-		v.Del("save")
+		v := formFields(t, page, "/admin/nights/2026-11-24/scores", "show")
 
 		for k := range typed {
 			v.Set(k, typed.Get(k))
@@ -815,7 +852,7 @@ func TestScoresFormNewNightRounds(t *testing.T) {
 
 // formFields reads the fields a browser would submit from the form whose
 // action is action.
-func formFields(t *testing.T, page, action string) url.Values {
+func formFields(t *testing.T, page, action string, button ...string) url.Values {
 	t.Helper()
 
 	_, form, ok := strings.Cut(page, `action="`+action+`"`)
@@ -838,8 +875,16 @@ func formFields(t *testing.T, page, action string) url.Values {
 	}
 
 	v := url.Values{}
-	if strings.HasSuffix(action, "/scores") {
-		v.Set("save", "1") // its button
+
+	pressed := ""
+	for _, tag := range regexp.MustCompile(`<button[^>]*>`).FindAllString(form, -1) {
+		if len(button) == 0 || attr(tag, "name") == button[0] {
+			pressed = tag
+		}
+	}
+
+	if name := attr(pressed, "name"); name != "" {
+		v.Set(name, attr(pressed, "value"))
 	}
 
 	for _, tag := range regexp.MustCompile(`<input[^>]*>`).FindAllString(form, -1) {
@@ -1511,10 +1556,8 @@ func TestScoresFormUnsavedDoesNotAct(t *testing.T) {
 	stale := send(sheet)
 	require.Contains(t, stale, "changed elsewhere")
 
-	again := formFields(t, stale, night+"/scores")
+	again := formFields(t, stale, night+"/scores", "show")
 	require.Equal(t, f.version(t), again.Get("version"))
-	again.Set("show", "1")
-	again.Del("save")
 
 	for _, page := range []string{stale, send(again)} {
 		for _, act := range acts {
@@ -1689,6 +1732,7 @@ func TestScoresFormIncomplete(t *testing.T) {
 		"spare":      func(v url.Values) { v.Set("name1", "B"); v.Set("remove1", "1") },
 		"no button":  func(v url.Values) { v.Del("save") },
 		"two":        func(v url.Values) { v.Set("show", "1") },
+		"both":       func(v url.Values) { v.Set("show", "") },
 		"empty show": func(v url.Values) { v.Set("show", ""); v.Del("save") },
 		"lost row": func(v url.Values) {
 			for name := range v {
@@ -1739,6 +1783,12 @@ func TestScoresFormStaleMatch(t *testing.T) {
 		require.Contains(t, w.Body.String(), "changed elsewhere")
 		require.NotContains(t, w.Body.String(), "Matches Beta now.")
 	}
+
+	taken := maps.Clone(old)
+	taken.Set("team0", "new")
+	w = f.post(t, "/admin/nights/2026-11-24/scores", "scores", taken)
+	require.Contains(t, html.UnescapeString(w.Body.String()), "Not a new team: the name is Beta's now.")
+	require.NotContains(t, w.Body.String(), "is the same as what is stored")
 
 	_, rep = f.put(t, "2026-11-24", "", team{"teams": []team{known(" Red ", 9)}})
 	require.True(t, rep.Saved)

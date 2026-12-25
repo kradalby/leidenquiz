@@ -560,12 +560,11 @@ func TestAPIReadBack(t *testing.T) {
 	require.True(t, rep.Saved)
 	require.NoError(t, f.db.SetReleased(t.Context(), dbsqlc.SetReleasedParams{Date: "2026-11-24", Released: 1}))
 
-	var n apiNight
-	require.NoError(t, json.Unmarshal(f.get(t, "/admin/api/nights/2026-11-24").Body.Bytes(), &n))
-	require.True(t, n.Released)
-	require.Equal(t, apiResult{
-		TeamID: kwv, Team: "KWV", RawName: "Wish", Total: 17, Rounds: []*float64{ptr(9.0), ptr(8.0)}, Players: ptr(int64(7)), BigTeam: true,
-	}, n.Results[0])
+	body := f.get(t, "/admin/api/nights/2026-11-24").Body.String()
+	require.JSONEq(t, `{"date":"2026-11-24","version":"`+rep.Version+`","released":true,"caps":[10,10],"results":[
+		{"team_id":`+strconv.FormatInt(kwv, 10)+`,"team":"KWV","raw_name":"Wish","total":17,"rounds":[9,8],"players":7,"big_team":true},
+		{"team_id":`+strconv.FormatInt(rep.Rows[1].TeamID, 10)+`,"team":"B","raw_name":"B","total":5,"rounds":[5,null],"players":null,"big_team":false}
+	]}`, body)
 }
 
 // Every real upload needs the current version: none, a file's own number and
@@ -667,5 +666,10 @@ func TestAPINoScores(t *testing.T) {
 
 		w, _ = f.put(t, "2026-11-24", "?dry_run=1", team{"teams": []team{{"name": "A", "scores": empty, "total": 5, "match": team{"team_id": 0}}}})
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	}
+
+	for _, bad := range []any{"x", team{"01": nil}, team{"1": "x"}, team{"1": 5}} {
+		_, rep := f.put(t, "2026-11-24", "?dry_run=1", team{"teams": []team{{"name": "A", "scores": bad, "total": 5}}})
+		require.Equal(t, []quiz.Problem{{Row: 1, Code: "total_with_scores"}}, rep.Errors)
 	}
 }
