@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -540,7 +541,7 @@ func (a *Admin) nightView(r *http.Request, date string) (ui.AdminNight, error) {
 
 		// One added by hand was on no sheet yet.
 		for _, al := range aliases {
-			if aliased[al] {
+			if aliased[al] && quiz.NameOK(al) { // a folded key may be too long
 				v.Scores.Spellings = append(v.Scores.Spellings, al)
 			}
 		}
@@ -680,14 +681,18 @@ func resize(s *ui.AdminScores, f url.Values) {
 	filled := len(s.Rows)
 	s.Blank = blanks(filled)
 
-	if k, err := strconv.Atoi(f.Get("show-rows")); err == nil {
-		s.Blank = min(max(k-filled, 0), maxRows-filled)
+	// A number field may send 9 as 9.0; one left empty keeps the size.
+	size := func(name string, now, most int) int {
+		k, err := strconv.ParseFloat(f.Get(name), 64)
+		if err != nil || math.IsNaN(k) {
+			return now
+		}
+
+		return int(min(max(k, 0), float64(most)))
 	}
 
-	k, err := strconv.Atoi(f.Get("show-rounds"))
-	if err != nil {
-		return
-	}
+	s.Blank = max(size("show-rows", filled+s.Blank, maxRows)-filled, 0)
+	k := size("show-rounds", len(s.Caps), maxRounds)
 
 	least := s.MinRounds
 	for i, c := range s.Caps {
@@ -1242,7 +1247,7 @@ func (a *Admin) saveScores(w http.ResponseWriter, r *http.Request) {
 		a.scoresAgain(w, r, date, http.StatusUnprocessableEntity,
 			"Not saved: something changed elsewhere since this page was opened. Compare the sheet with what is stored now; saving again replaces it.", nil, true)
 	case errors.Is(err, errNotPlayed):
-		a.scoresAgain(w, r, date, http.StatusUnprocessableEntity, "A night gets scores on its date or later, and a cancelled night none.", nil, false)
+		a.scoresAgain(w, r, date, http.StatusUnprocessableEntity, notPlayed, nil, false)
 	case errors.Is(err, errDiscard):
 		a.scoresAgain(w, r, date, http.StatusUnprocessableEntity, "Nothing was saved.", rep.Errors, false)
 	case err != nil:
@@ -1255,6 +1260,8 @@ func (a *Admin) saveScores(w http.ResponseWriter, r *http.Request) {
 		htmx.Redirect(w, r, "/admin/nights/"+date+"?saved=1#top")
 	}
 }
+
+const notPlayed = "A night gets scores on its date or later, and a cancelled night none."
 
 // scoresAgain shows the page again with the sheet as typed, each problem
 // beside its row and the rest in msg: a flash on 200, else the problem.
@@ -1306,17 +1313,14 @@ func (a *Admin) scoresAgain(w http.ResponseWriter, r *http.Request, date string,
 		notes = append(notes, "See row "+strings.Join(bad, ", ")+".")
 	}
 
+	if (v.Future || v.Cancelled) && msg != notPlayed {
+		notes = append(notes, notPlayed)
+	}
+
 	text := strings.Join(notes, " ")
-
-	switch {
-	case v.Future || v.Cancelled: // no sheet to show it on, so all is as stored
-		v.Version = stored.Version
-		a.render(w, status, ui.AdminNightPage(a.site, v, "", text))
-
-		return
-	case status == http.StatusOK:
+	if status == http.StatusOK {
 		v.Scores.Flash = text
-	default:
+	} else {
 		v.Scores.Problem = text
 	}
 
@@ -1373,6 +1377,13 @@ func compareStored(stored ui.AdminScores, sheet *ui.AdminScores) []string {
 		old, ok := rows[id]
 		if !ok {
 			added = append(added, label(row, id))
+
+			continue
+		}
+
+		if onSheet[id] {
+			same = false
+			sheet.Rows[i].Problems = append(sheet.Rows[i].Problems, teams[id]+" is on the sheet twice.")
 
 			continue
 		}

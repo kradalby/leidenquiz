@@ -52,8 +52,9 @@ happens.
 
 ## Upload body
 
-The qlimaster file as-is (it may have `//` comments: take them out, the body
-is plain JSON), plus an optional `match` on each team, plus
+The qlimaster file's content as plain JSON (the file is HuJSON: it may have
+`//` and `/* */` comments and trailing commas, so parse it as that and write
+it out again), plus an optional `match` on each team, plus
 `version` from the dry run (it replaces the file's own numeric `version`)
 and, optionally, `tiebreak_team_id`:
 
@@ -123,8 +124,9 @@ Name resolution for each team, in order:
 
 Other rules:
 
-- At most 200 teams. A name is at most 200 characters, with no control
-  characters.
+- At most 200 teams. A name is at most 200 characters, with at least one
+  that shows, and no control or bidi control character and no U+FFFD, which
+  is what broken bytes turn into.
 - `scores` keys are round numbers from `"1"` to `"30"`, written plainly
   (`"03"` is refused). A missing key or `null` means unrecorded: leave a
   blank cell's key out. A bad key is refused even with `null`. An explicit `0` means zero: keep it. At most one decimal; 0 to 1000. A row whose scores are all
@@ -269,7 +271,7 @@ stop and tell the user.
 | 422  | `unknown_team`      | `match.team_id` is not a team.                                                             |
 | 422  | `duplicate_team`    | Two rows are one team, or a new name or alias is taken.                                    |
 | 422  | `empty_name`        | A row has no name.                                                                         |
-| 422  | `bad_name`          | A name is over 200 characters or has control characters.                                   |
+| 422  | `bad_name`          | A name breaks the name rule: too long, nothing that shows, or a forbidden character.       |
 | 422  | `no_teams`          | `teams` is empty.                                                                          |
 | 422  | `too_many_teams`    | More than 200 teams.                                                                       |
 | 422  | `no_scores`         | A row has neither a score nor `total`.                                                     |

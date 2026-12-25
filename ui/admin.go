@@ -423,9 +423,11 @@ func AdminNightPage(site Site, n AdminNight, flash, problem string) *elem.Elemen
 
 	body := []elem.Node{section("Publish", publish)}
 
-	// Scores are for nights that were played.
-	if !n.Future && !n.Cancelled {
-		if n.Prompt != "" {
+	// Scores are for nights that were played. A sheet typed before the night
+	// was cancelled still shows, or its text would be lost.
+	played := !n.Future && !n.Cancelled
+	if played || n.Scores.Flash+n.Scores.Problem != "" {
+		if played && n.Prompt != "" {
 			body = append(body, section("Upload scores",
 				note("Paste this into an LLM agent together with the score file."),
 				copyBox("prompt", "Upload prompt", n.Prompt),

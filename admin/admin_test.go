@@ -878,13 +878,17 @@ func formFields(t *testing.T, page, action string, button ...string) url.Values 
 
 	pressed := ""
 	for _, tag := range regexp.MustCompile(`<button[^>]*>`).FindAllString(form, -1) {
-		if len(button) == 0 || attr(tag, "name") == button[0] {
+		if attr(tag, "type") == "submit" && !strings.Contains(tag, " disabled") && (len(button) == 0 || attr(tag, "name") == button[0]) {
 			pressed = tag
 		}
 	}
 
 	if name := attr(pressed, "name"); name != "" {
 		v.Set(name, attr(pressed, "value"))
+	}
+
+	for _, m := range regexp.MustCompile(`(?s)<textarea([^>]*)>(.*?)</textarea>`).FindAllStringSubmatch(form, -1) {
+		v.Set(attr(m[1], "name"), html.UnescapeString(m[2]))
 	}
 
 	for _, tag := range regexp.MustCompile(`<input[^>]*>`).FindAllString(form, -1) {
@@ -1628,18 +1632,89 @@ func TestPublishAfterSettingsChange(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, f.post(t, night+"/publish", "publish", again).Code)
 }
 
-// A page without a sheet hides nothing, so it may act.
+// A night cancelled meanwhile takes no scores, but what was typed stays to
+// be copied.
 func TestScoresFormCancelledNight(t *testing.T) {
 	const night = "/admin/nights/2026-11-24"
 
 	f := newAdmin(t)
-	sheet := formFields(t, f.get(t, night).Body.String(), night+"/scores")
+	page := f.get(t, night).Body.String()
 	require.Equal(t, http.StatusSeeOther, f.post(t, night+"/schedule", "schedule", url.Values{"cancelled": {"1"}}).Code)
 
-	sheet.Set("name0", "A")
+	for button, code := range map[string]int{"save": http.StatusUnprocessableEntity, "show": http.StatusOK} {
+		sheet := formFields(t, page, night+"/scores", button)
+		sheet.Set("name0", "Typed")
+		w := f.post(t, night+"/scores", "scores", sheet)
+		require.Equal(t, code, w.Code)
+		require.Contains(t, w.Body.String(), "a cancelled night none")
+		require.Equal(t, "Typed", formFields(t, w.Body.String(), night+"/scores").Get("name0"))
+	}
+
+	require.Zero(t, count(t, f, "2026-11-24"))
+}
+
+// Two rows of one team are not the same as its one stored row.
+func TestScoresFormStaleTwice(t *testing.T) {
+	const night = "/admin/nights/2026-11-24"
+
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "Alpha", Points: 7})
+	sheet := formFields(t, f.get(t, night).Body.String(), night+"/scores")
+	sheet.Set("version", "old")
+	sheet.Set("name1", "Alpha")
+	sheet.Set("total1", "7")
+
 	w := f.post(t, night+"/scores", "scores", sheet)
-	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
-	require.Equal(t, f.version(t), formFields(t, w.Body.String(), night+"/delete").Get("version"))
+	require.Contains(t, w.Body.String(), "Alpha is on the sheet twice.")
+	require.NotContains(t, w.Body.String(), "is the same as what is stored")
+}
+
+// The size fields never go below what is stored, and take what a number
+// field sends.
+func TestScoresFormSizes(t *testing.T) {
+	const night = "/admin/nights/2026-11-24"
+
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 7})
+	sheet := formFields(t, f.get(t, night).Body.String(), night+"/scores", "show")
+	_, rep := f.put(t, "2026-11-24", "", team{"teams": []team{known("A", 3, 4)}})
+	require.True(t, rep.Saved)
+
+	for typed, rounds := range map[string]string{"": "2", "0": "2", "9.0": "9", "NaN": "2", "1e9": "30"} {
+		sheet.Set("show-rounds", typed)
+		sheet.Set("show-rows", "32.0")
+		again := formFields(t, f.post(t, night+"/scores", "scores", sheet).Body.String(), night+"/scores")
+		require.Equal(t, rounds, again.Get("rounds"), typed)
+		require.Equal(t, "32", again.Get("rows"))
+	}
+}
+
+// Saving another field from the page as shown keeps the prompt.
+func TestSettingsPageKeepsPrompt(t *testing.T) {
+	const target = "/admin/settings"
+
+	f := newAdmin(t)
+	v := validSettings()
+	v.Set("upload_prompt", "One <line>.\n\nTwo & three.")
+	require.Equal(t, http.StatusSeeOther, f.post(t, target, "settings", v).Code)
+
+	page := formFields(t, f.get(t, target).Body.String(), target)
+	page.Set("venue", "Elsewhere")
+	w := f.raw(t, http.MethodPost, target, "application/x-www-form-urlencoded", strings.NewReader(page.Encode()))
+	require.Equal(t, http.StatusSeeOther, w.Code)
+
+	st, err := f.db.GetSettings(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "Elsewhere", st.VenueName)
+	require.Equal(t, "One <line>.\n\nTwo & three.", st.UploadPrompt)
+}
+
+func TestScoresFormSuggestsOnlyNames(t *testing.T) {
+	f := newAdmin(t)
+	a := dbtest.Team(t, f.db, "A")
+	long := strings.Repeat("x", quiz.MaxName-1)
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(a, "alias"), "alias", url.Values{"spelling": {long + "ß"}}).Code)
+	require.NotContains(t, f.get(t, "/admin/nights/2026-11-24").Body.String(), long)
 }
 
 func TestScoresFormTypedTotalIsExact(t *testing.T) {

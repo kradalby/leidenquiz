@@ -547,3 +547,13 @@ func TestPlanNumbersOutOfRange(t *testing.T) {
 		require.Equal(t, code, problems[0].Code, body)
 	}
 }
+
+func TestNameOK(t *testing.T) {
+	for _, name := range []string{"\u200b", " \u200d ", "\u0301", "a\x07", "a\u202eb", "a\ufffd", strings.Repeat("x", MaxName+1)} {
+		require.False(t, NameOK(name), "%q", name)
+	}
+
+	for _, name := range []string{"A", "?!", "42", "👨\u200d👩\u200d👧", "क\u094dष"} {
+		require.True(t, NameOK(name), "%q", name)
+	}
+}

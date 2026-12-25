@@ -31,10 +31,12 @@ func Spaced(name string) string { return strings.Join(strings.Fields(name), " ")
 const MaxName = 200
 
 // NameOK is a name that can be stored and shown as sent: valid UTF-8, at
-// most MaxName characters, no control or bidi control characters, and no
+// most MaxName characters, one that shows (not only spaces, joiners and
+// marks), no control or bidi control characters, and no
 // replacement character, which is what a decoder leaves of broken bytes.
 func NameOK(name string) bool {
 	return utf8.ValidString(name) && !strings.ContainsRune(name, utf8.RuneError) && utf8.RuneCountInString(name) <= MaxName &&
+		strings.ContainsFunc(name, func(c rune) bool { return unicode.In(c, unicode.L, unicode.N, unicode.P, unicode.S) }) &&
 		!strings.ContainsFunc(name, func(c rune) bool { return unicode.IsControl(c) || unicode.Is(unicode.Bidi_Control, c) })
 }
 

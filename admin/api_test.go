@@ -99,9 +99,7 @@ func TestAPITeams(t *testing.T) {
 	w := f.get(t, "/admin/api/teams")
 	require.Equal(t, http.StatusOK, w.Code)
 
-	var got []apiTeam
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
-	require.Equal(t, []apiTeam{{ID: id, Name: "Dark Horse", Aliases: []string{"dh"}, Nights: 1, LastPlayed: "2026-11-24"}}, got)
+	require.JSONEq(t, `[{"id":`+strconv.FormatInt(id, 10)+`,"name":"Dark Horse","aliases":["dh"],"nights":1,"last_played":"2026-11-24"}]`, w.Body.String())
 }
 
 func TestAPIUploadCreatesNight(t *testing.T) {
@@ -546,6 +544,29 @@ func TestAPITiebreakUnsavedTeam(t *testing.T) {
 		require.Equal(t, http.StatusUnprocessableEntity, w.Code)
 		require.Equal(t, "bad_tiebreak", rep.Errors[0].Code)
 	}
+}
+
+// The names of the fields are what the agent reads.
+func TestAPIReportFields(t *testing.T) {
+	f := newAdmin(t)
+	kwv := dbtest.Team(t, f.db, "KWV")
+
+	row := known("Wish", 9)
+	row["match"] = team{"team_id": kwv, "remember": true}
+	row["players"] = 7
+	w, _ := f.put(t, "2026-11-24", "?dry_run=1", team{"teams": []team{row, newTeam("B", 10), newTeam("C", 10)}})
+	require.Equal(t, http.StatusOK, w.Code)
+
+	id := strconv.FormatInt(kwv, 10)
+	require.JSONEq(t, `{"saved":false,"version":"`+f.version(t)+`","rows":[
+		{"name":"Wish","team_id":`+id+`,"team":"KWV","how":"match","total":9,"rounds":[9],"players":7,"big_team":true,"perfect_rounds":[]},
+		{"name":"B","team_id":0,"team":"B","how":"new","total":10,"rounds":[10],"players":null,"big_team":false,"perfect_rounds":[1]},
+		{"name":"C","team_id":0,"team":"C","how":"new","total":10,"rounds":[10],"players":null,"big_team":false,"perfect_rounds":[1]}
+	],"caps":[10],"new_teams":["B","C"],"new_aliases":[{"spelling":"wish","team_id":`+id+`}],
+	"tied_for_first":["B","C"],"tiebreak_team_id":0,"released":false,"replaces":0,"errors":[]}`, w.Body.String())
+
+	w, _ = f.put(t, "2026-11-24", "?dry_run=1", team{"teams": []team{known("Nobody", 9), {"name": "KWV", "scores": team{"1": "x"}}}})
+	require.Contains(t, w.Body.String(), `"errors":[{"row":1,"code":"unmatched_name","name":"Nobody"},{"row":2,"code":"bad_score","round":1}]`)
 }
 
 // Reading a night back gives all that was stored.
