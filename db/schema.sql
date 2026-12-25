@@ -12,9 +12,10 @@ CREATE TABLE settings (
   default_room TEXT NOT NULL,
   upload_prompt TEXT NOT NULL DEFAULT '',
   -- Random; renewed by every admin write that could change what an upload
-  -- dry run said, so a stale review is refused. One for all nights: a team
-  -- edit changes how any night's names match, and a night without a row has
-  -- nothing else to hold it.
+  -- dry run said or what publishing, deleting or merging on an open page
+  -- would do, settings included, so a stale one is refused. One for all
+  -- nights: a team edit changes how any night's names match, and a night
+  -- without a row has nothing else to hold it.
   version TEXT NOT NULL DEFAULT (lower(hex(randomblob(16))))
 ) STRICT;
 

@@ -39,6 +39,12 @@ func TestCaps(t *testing.T) {
 	got := Caps(&Config{QuestionsPerRound: 10, RoundMaxPoints: map[string]Number{"8": 11}}, 8)
 	require.Equal(t, int64(100), got[0])
 	require.Equal(t, int64(110), got[7])
+
+	c := Config{RoundMaxPoints: map[string]Number{"1": 12}, MaxPoints: 15, QuestionsPerRound: 8}
+	require.Equal(t, []int64{120, 150}, Caps(&c, 2))
+
+	c.MaxPoints = 0
+	require.Equal(t, []int64{120, 80}, Caps(&c, 2))
 }
 
 func TestPlanExact(t *testing.T) {

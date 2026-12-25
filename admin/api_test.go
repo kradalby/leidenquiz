@@ -541,9 +541,31 @@ func TestAPIWrongScoreType(t *testing.T) {
 // mistake.
 func TestAPITiebreakUnsavedTeam(t *testing.T) {
 	f := newAdmin(t)
-	w, rep := f.put(t, "2026-11-24", "?dry_run=1", team{"tiebreak_team_id": 1, "teams": []team{newTeam("A", 5), newTeam("B", 5)}})
-	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
-	require.Equal(t, "bad_tiebreak", rep.Errors[0].Code)
+	for _, query := range []string{"?dry_run=1", ""} {
+		w, rep := f.put(t, "2026-11-24", query, team{"tiebreak_team_id": 1, "teams": []team{newTeam("A", 5), newTeam("B", 5)}})
+		require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+		require.Equal(t, "bad_tiebreak", rep.Errors[0].Code)
+	}
+}
+
+// Reading a night back gives all that was stored.
+func TestAPIReadBack(t *testing.T) {
+	f := newAdmin(t)
+	kwv := dbtest.Team(t, f.db, "KWV")
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(kwv, "alias"), "alias", url.Values{"spelling": {"Wish"}}).Code)
+
+	row := known("Wish", 9, 8)
+	row["players"] = 7
+	_, rep := f.put(t, "2026-11-24", "", team{"teams": []team{row, newTeam("B", 5)}})
+	require.True(t, rep.Saved)
+	require.NoError(t, f.db.SetReleased(t.Context(), dbsqlc.SetReleasedParams{Date: "2026-11-24", Released: 1}))
+
+	var n apiNight
+	require.NoError(t, json.Unmarshal(f.get(t, "/admin/api/nights/2026-11-24").Body.Bytes(), &n))
+	require.True(t, n.Released)
+	require.Equal(t, apiResult{
+		TeamID: kwv, Team: "KWV", RawName: "Wish", Total: 17, Rounds: []*float64{ptr(9.0), ptr(8.0)}, Players: ptr(int64(7)), BigTeam: true,
+	}, n.Results[0])
 }
 
 // Every real upload needs the current version: none, a file's own number and

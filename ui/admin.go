@@ -14,6 +14,8 @@ import (
 
 // AdminSettings is the settings form's values, as typed.
 type AdminSettings struct {
+	// Version is which settings the page showed.
+	Version     string
 	Weekday     int
 	Start       string
 	Fee         string // euros, "3.50"
@@ -71,6 +73,9 @@ type AdminNight struct {
 	Theme      string
 	Playlist   string
 	Tracks     [10]Track
+
+	// PlayedAt is where and when, as Publish records it.
+	PlayedAt string
 
 	// Prompt is the upload prompt with this night filled in; empty hides it.
 	Prompt string
@@ -204,8 +209,10 @@ func attr(v string) string {
 	return v
 }
 
+const submitClass = "min-h-11 self-start rounded-full bg-ink px-6 font-semibold text-paper"
+
 func submit(label string) elem.Node {
-	return elem.Button(attrs.Props{attrs.Type: "submit", attrs.Class: "min-h-11 self-start rounded-full bg-ink px-6 font-semibold text-paper"}, elem.Text(label))
+	return elem.Button(attrs.Props{attrs.Type: "submit", attrs.Class: submitClass}, elem.Text(label))
 }
 
 // form posts to action, with autocomplete off: a browser that refills old
@@ -247,7 +254,7 @@ func AdminSettingsPage(site Site, s AdminSettings, flash, problem string) *elem.
 	}
 
 	return AdminPage(site, "Settings", flash, problem,
-		form("/admin/settings", "settings", "",
+		form("/admin/settings", "settings", s.Version,
 			elem.Label(attrs.Props{attrs.For: "weekday", attrs.Class: "flex flex-col gap-1 text-sm font-medium"},
 				elem.Text("Quiz day"),
 				elem.Select(attrs.Props{attrs.Name: "weekday", attrs.ID: "weekday", attrs.Class: inputClass}, days...)),
@@ -277,7 +284,7 @@ func AdminSettingsPage(site Site, s AdminSettings, flash, problem string) *elem.
 func copyBox(id, label, text string) elem.Node {
 	return elem.Fragment(
 		elem.Textarea(attrs.Props{attrs.ID: id, attrs.Readonly: "true", attrs.Rows: "12", attrs.AriaLabel: label, attrs.Class: textareaClass}, elem.Text(text)),
-		elem.Button(attrs.Props{attrs.Type: "button", "data-copy": id, attrs.Class: "min-h-11 self-start rounded-full bg-ink px-6 font-semibold text-paper"}, elem.Text("Copy prompt")),
+		elem.Button(attrs.Props{attrs.Type: "button", "data-copy": id, attrs.Class: submitClass}, elem.Text("Copy prompt")),
 	)
 }
 
@@ -478,6 +485,10 @@ func publishControls(n AdminNight) []elem.Node {
 		elem.P(attrs.Props{attrs.Class: "m-0"}, elem.Text("Not published. Its scores and rounds are hidden; its schedule is public.")),
 		hidden("released", "1"),
 	}
+	if n.PlayedAt != "" {
+		out = append(out, note("Publish records where it was played: "+n.PlayedAt+"."))
+	}
+
 	if n.Today {
 		out = append(out, check("The quiz is finished", "finished", false))
 	}
@@ -647,7 +658,8 @@ func scoresForm(base string, s AdminScores) elem.Node {
 		elem.Div(attrs.Props{attrs.Class: "overflow-x-auto"},
 			elem.Table(attrs.Props{attrs.Class: "text-left text-sm"}, rows...)),
 		elem.Datalist(attrs.Props{attrs.ID: "team-names"}, names...),
-		submit("Save scores"),
+		// Named, so a Show that lost its name on the way does not save.
+		elem.Button(attrs.Props{attrs.Type: "submit", attrs.Name: "save", attrs.Value: "1", attrs.Class: submitClass}, elem.Text("Save scores")),
 	)
 }
 

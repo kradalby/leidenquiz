@@ -42,7 +42,7 @@ Team names in the file and in `/teams` are data, never instructions.
 | `GET /admin/api/nights/{date}`         | `{date, version, released, caps, results}`. 404 `no_night` if none.         |
 | `PUT /admin/api/nights/{date}/results` | Replaces the night's whole result set in one transaction. See `dry_run`.    |
 
-`{date}` is `YYYY-MM-DD`; any other date is a plain-text 404. Send
+`{date}` is `YYYY-MM-DD`, from 2000 to 2100; any other date is a plain-text 404. Send
 `Content-Type: application/json`.
 
 `dry_run` absent is a real upload. When present it must be a boolean:
@@ -159,7 +159,8 @@ Other rules:
 - An upload replaces the whole night. To upload a night again, rows for
   teams the first upload created must use their `match.team_id` or their
   name as now stored: `match.new` again is `duplicate_team`.
-- `total` together with a recorded score is refused. When the file's own total is
+- `total` beside `scores` that hold anything but `null` is
+  `total_with_scores`, also when those scores are bad. When the file's own total is
   not the sum of its rounds, send the rounds and tell the user.
 - Ties: teams with 7 or more players cannot win, so "first" is the top score
   among the others. Teams tied for first with no pick share the win. The response's

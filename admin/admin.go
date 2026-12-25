@@ -8,6 +8,7 @@ package admin
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -357,9 +358,17 @@ func cents(s string) (int64, error) {
 
 // --- settings ---
 
+// settingsVersion changes with the settings only: the version uploads renew
+// would refuse a prompt typed during one.
+func settingsVersion(st dbsqlc.Setting) string {
+	st.Version = ""
+
+	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%+v", st)))
+}
+
 func settingsView(st dbsqlc.Setting) ui.AdminSettings {
 	return ui.AdminSettings{
-		Weekday: int(st.Weekday), Start: st.StartTime, Fee: fmt.Sprintf("%d.%02d", st.FeeCents/100, st.FeeCents%100),
+		Version: settingsVersion(st), Weekday: int(st.Weekday), Start: st.StartTime, Fee: fmt.Sprintf("%d.%02d", st.FeeCents/100, st.FeeCents%100),
 		Arrive: st.ArriveNote, VenueName: st.VenueName, Address: st.VenueAddress, MapURL: st.MapUrl,
 		BookingURL: st.BookingUrl, DefaultRoom: st.DefaultRoom, Prompt: st.UploadPrompt,
 		DefaultPrompt: db.DefaultPrompt,
@@ -388,12 +397,28 @@ func (a *Admin) saveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	p, err := parseSettings(r)
+	if err == nil {
+		ctx := r.Context()
+		err = a.db.InTx(ctx, func(q *dbsqlc.Queries) error {
+			st, err := q.GetSettings(ctx)
+			if err != nil {
+				return err
+			}
+
+			if r.PostForm.Get("version") != settingsVersion(st) {
+				return inputError("Not saved: the settings changed since this page was opened. Copy what you typed, then open the settings again.")
+			}
+
+			return q.UpdateSettings(ctx, p)
+		})
+	}
 
 	var bad inputError
 	if errors.As(err, &bad) {
 		f := r.PostForm
 		v := ui.AdminSettings{
-			Start: f.Get("start"), Fee: f.Get("fee"), Arrive: f.Get("arrive"), VenueName: f.Get("venue"),
+			Version: f.Get("version"),
+			Start:   f.Get("start"), Fee: f.Get("fee"), Arrive: f.Get("arrive"), VenueName: f.Get("venue"),
 			Address: f.Get("address"), MapURL: f.Get("map"), BookingURL: f.Get("booking"), DefaultRoom: f.Get("room"),
 			Prompt: f.Get("upload_prompt"), DefaultPrompt: db.DefaultPrompt,
 		}
@@ -404,12 +429,6 @@ func (a *Admin) saveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
-		a.fail(w, r, err)
-
-		return
-	}
-
-	if err := a.db.UpdateSettings(r.Context(), p); err != nil {
 		a.fail(w, r, err)
 
 		return
@@ -551,6 +570,9 @@ func (a *Admin) nightView(r *http.Request, date string) (ui.AdminNight, error) {
 		v.Quizmaster, v.Theme, v.Playlist = n.Quizmaster.String, n.MusicTheme.String, n.PlaylistUrl.String
 		v.PlayedVenue, v.PlayedRoom, v.PlayedTime = n.PlayedVenue.String, n.PlayedRoom.String, n.PlayedTime.String
 		v.Tiebreak = n.TiebreakTeamID.Int64
+
+		at := played(st, n)
+		v.PlayedAt = strings.Join([]string{at.PlayedVenue.String, at.PlayedRoom.String, at.PlayedTime.String}, ", ")
 
 		if err := storedScores(ctx, q, n, &v.Scores); err != nil {
 			return err
@@ -1042,7 +1064,12 @@ func fillPlayed(ctx context.Context, q *dbsqlc.Queries, date string) error {
 		return err
 	}
 
-	o := quiz.Resolve(defaults(st), date, map[string]quiz.Override{date: {Start: nullable(n.StartTime), Room: nullable(n.Room)}})
+	return q.SetPlayed(ctx, played(st, n))
+}
+
+// played is where and when a night was: as stored, else as scheduled.
+func played(st dbsqlc.Setting, n dbsqlc.Night) dbsqlc.SetPlayedParams {
+	o := quiz.Resolve(defaults(st), n.Date, map[string]quiz.Override{n.Date: {Start: nullable(n.StartTime), Room: nullable(n.Room)}})
 
 	fill := func(cur sql.NullString, v string) sql.NullString {
 		if cur.Valid {
@@ -1052,12 +1079,12 @@ func fillPlayed(ctx context.Context, q *dbsqlc.Queries, date string) error {
 		return optional(v)
 	}
 
-	return q.SetPlayed(ctx, dbsqlc.SetPlayedParams{
-		Date:        date,
+	return dbsqlc.SetPlayedParams{
+		Date:        n.Date,
 		PlayedVenue: fill(n.PlayedVenue, st.VenueName),
 		PlayedRoom:  fill(n.PlayedRoom, o.Room),
 		PlayedTime:  fill(n.PlayedTime, o.Start),
-	})
+	}
 }
 
 func confirmed(r *http.Request, box string) error {
@@ -1483,10 +1510,14 @@ func problemText(p quiz.Problem) string {
 func readSheet(f url.Values) ([]string, []ui.ScoreRow, error) {
 	n, err := formCount(f, "rows", maxRows)
 	rounds, rerr := formCount(f, "rounds", maxRounds)
-	filled, ferr := formCount(f, "filled", maxRows)
+	filled, ferr := formCount(f, "filled", n)
 	err = errors.Join(err, rerr, ferr)
 
-	known := map[string]bool{"form": true, "version": true, "rows": true, "rounds": true, "filled": true, "show": true, "show-rows": true, "show-rounds": true}
+	if f.Get("show")+f.Get("save") != "1" { // one button
+		err = errors.Join(err, errForm)
+	}
+
+	known := map[string]bool{"form": true, "version": true, "rows": true, "rounds": true, "filled": true, "show": true, "save": true, "show-rows": true, "show-rounds": true}
 
 	get := func(name string) string {
 		known[name] = true
@@ -1510,7 +1541,7 @@ func readSheet(f url.Values) ([]string, []ui.ScoreRow, error) {
 			Spare: i >= filled, Remove: f.Has("remove" + n), Rounds: make([]string, rounds),
 		}
 
-		if row.Remove && get("remove"+n) != "1" {
+		if row.Remove && (get("remove"+n) != "1" || row.Spare) {
 			err = errors.Join(err, errForm)
 		}
 

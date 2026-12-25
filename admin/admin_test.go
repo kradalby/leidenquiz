@@ -95,6 +95,12 @@ func (f *fixture) post(t *testing.T, target, form string, v url.Values, headers 
 	// As the page just opened sends it.
 	if !v.Has("version") {
 		v.Set("version", f.version(t))
+
+		if form == "settings" {
+			st, err := f.db.GetSettings(t.Context())
+			require.NoError(t, err)
+			v.Set("version", settingsVersion(st))
+		}
 	}
 
 	if form == "scores" {
@@ -131,6 +137,10 @@ func fillSheet(v url.Values) {
 		if !v.Has(name) {
 			v.Set(name, "")
 		}
+	}
+
+	if !v.Has("show") {
+		v.Set("save", "1")
 	}
 
 	if v.Get("filled") == "" {
@@ -268,6 +278,33 @@ func TestSettingsIncomplete(t *testing.T) {
 	require.Equal(t, want, got)
 }
 
+// An old page must not put back what another changed, such as the prompt.
+func TestSettingsStale(t *testing.T) {
+	f := newAdmin(t)
+	old := formFields(t, f.get(t, "/admin/settings").Body.String(), "/admin/settings")
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/settings", "settings", validSettings()).Code)
+
+	stale := validSettings()
+	stale.Set("version", old.Get("version"))
+	stale.Set("upload_prompt", "Typed on an old page.")
+	w := f.post(t, "/admin/settings", "settings", stale)
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "Typed on an old page.")
+
+	st, err := f.db.GetSettings(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "Own prompt.", st.UploadPrompt)
+
+	// An upload leaves the page good.
+	page := formFields(t, f.get(t, "/admin/settings").Body.String(), "/admin/settings").Get("version")
+	_, rep := f.put(t, "2026-11-24", "", team{"teams": []team{newTeam("A", 5)}})
+	require.True(t, rep.Saved)
+
+	v := validSettings()
+	v.Set("version", page)
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/settings", "settings", v).Code)
+}
+
 func TestSavePrompt(t *testing.T) {
 	tests := map[string]struct{ typed, stored string }{
 		"multiline": {"Read {base}/admin/api.\r\n\r\nScores for {date}.", "Read {base}/admin/api.\n\nScores for {date}."},
@@ -316,6 +353,7 @@ func TestNightShowsPrompt(t *testing.T) {
 		"http://127.0.0.1:56670/admin/api then https://quiz.example/rounds/2026-11-24")
 
 	v.Set("upload_prompt", "")
+	v.Del("version")
 	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/settings", "settings", v).Code)
 	require.NotContains(t, f.get(t, "/admin/nights/2026-11-24").Body.String(), `data-copy`, "no prompt, no box")
 }
@@ -375,6 +413,21 @@ func TestPublishRules(t *testing.T) {
 
 	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-17/schedule", "schedule", url.Values{"cancelled": {"1"}}).Code)
 	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, "/admin/nights/2026-11-17/publish", "publish", publish).Code, "cancelled")
+}
+
+// Everything else is in order, so only the date or the cancelling refuses.
+func TestPublishNeedsAPlayedNight(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-12-08", false, dbtest.Score{Team: "A", Points: 5})
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 5})
+	require.NoError(t, f.db.SetSchedule(t.Context(), dbsqlc.SetScheduleParams{Date: "2026-11-24", Cancelled: 1}))
+
+	for date, why := range map[string]string{"2026-12-08": "on its date or later", "2026-11-24": "A cancelled night"} {
+		w := f.post(t, "/admin/nights/"+date+"/publish", "publish", url.Values{"released": {"1"}, "finished": {"1"}})
+		require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+		require.Regexp(t, `role="alert"[^>]*>[^<]*`+why, w.Body.String())
+		require.Zero(t, f.night(t, date).Released)
+	}
 }
 
 func TestPublishNeedsCompleteMusicAndANight(t *testing.T) {
@@ -613,7 +666,7 @@ func TestScoresFormSaves(t *testing.T) {
 	require.Contains(t, page, `<datalist id="team-names">`)
 
 	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{
-		"version": {f.version(t)}, "rows": {"3"}, "rounds": {"2"}, "cap-1": {"10"}, "cap-2": {"12.5"},
+		"version": {f.version(t)}, "rows": {"3"}, "filled": {"3"}, "rounds": {"2"}, "cap-1": {"10"}, "cap-2": {"12.5"},
 		"name0": {"Geen Idee"}, "team0": {"new"}, "players0": {"4"}, "r0-1": {"9"}, "r0-2": {"8,5"},
 		"name1": {"KWV"}, "total1": {"17"},
 		"name2": {"Gone"}, "r2-1": {"3"}, "remove2": {"1"},
@@ -649,6 +702,7 @@ func TestScoresFormRows(t *testing.T) {
 	show := func(page string, typed url.Values) string {
 		v := formFields(t, page, "/admin/nights/2026-11-24/scores")
 		v.Set("show", "1")
+		v.Del("save")
 
 		for k := range typed {
 			v.Set(k, typed.Get(k))
@@ -784,6 +838,10 @@ func formFields(t *testing.T, page, action string) url.Values {
 	}
 
 	v := url.Values{}
+	if strings.HasSuffix(action, "/scores") {
+		v.Set("save", "1") // its button
+	}
+
 	for _, tag := range regexp.MustCompile(`<input[^>]*>`).FindAllString(form, -1) {
 		if attr(tag, "type") == "checkbox" && !strings.Contains(tag, " checked") {
 			continue
@@ -943,6 +1001,7 @@ func TestScoresFormAnswersOnSheet(t *testing.T) {
 
 	show := row()
 	show.Set("show", "1")
+	show.Del("save")
 	w = f.post(t, "/admin/nights/2026-11-24/scores", "scores", show)
 	_, after, _ = strings.Cut(w.Body.String(), `id="scores"`)
 	require.Contains(t, after, "Not saved yet.")
@@ -1230,7 +1289,7 @@ func TestDeleteResultsDropsCaps(t *testing.T) {
 func TestScoresFormRemovedRowRounds(t *testing.T) {
 	f := newAdmin(t)
 	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{
-		"version": {f.version(t)}, "rows": {"2"}, "rounds": {"8"},
+		"version": {f.version(t)}, "rows": {"2"}, "filled": {"2"}, "rounds": {"8"},
 		"name0": {"A"}, "team0": {"new"}, "r0-1": {"5"}, "name1": {"B"}, "r1-8": {"5"}, "remove1": {"1"},
 	})
 	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
@@ -1344,7 +1403,10 @@ func TestScoresFormNeverDropsRows(t *testing.T) {
 	// A field lost on the way makes the form unreadable, to save or to show.
 	for _, show := range []string{"", "1"} {
 		w = send(func(v url.Values) {
-			v.Set("show", show)
+			if show != "" {
+				v.Set("show", show)
+				v.Del("save")
+			}
 
 			for name := range v {
 				if name == "name4" || name == "team4" || name == "players4" || name == "total4" {
@@ -1452,6 +1514,7 @@ func TestScoresFormUnsavedDoesNotAct(t *testing.T) {
 	again := formFields(t, stale, night+"/scores")
 	require.Equal(t, f.version(t), again.Get("version"))
 	again.Set("show", "1")
+	again.Del("save")
 
 	for _, page := range []string{stale, send(again)} {
 		for _, act := range acts {
@@ -1465,6 +1528,9 @@ func TestRefusedMusicDoesNotAct(t *testing.T) {
 	const night = "/admin/nights/2026-11-24"
 
 	f := newAdmin(t)
+	alpha := dbtest.Team(t, f.db, "Alpha")
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "Alpha", Points: 5}, dbtest.Score{Team: "Beta", Points: 5})
+	require.NoError(t, f.db.SetTiebreak(t.Context(), dbsqlc.SetTiebreakParams{Date: "2026-11-24", TiebreakTeamID: sql.NullInt64{Int64: alpha, Valid: true}}))
 	require.Equal(t, http.StatusSeeOther, f.post(t, night+"/info", "info", musicForm("Fresh", "")).Code)
 
 	w := f.post(t, night+"/info", "info", url.Values{"playlist": {"ftp://x"}})
@@ -1475,6 +1541,7 @@ func TestRefusedMusicDoesNotAct(t *testing.T) {
 	require.NotContains(t, page, `action="`+night+`/publish"`)
 	require.NotContains(t, page, `action="`+night+`/delete"`)
 	require.Contains(t, page, `href="`+night+`"`, "the way back to what is stored")
+	require.Contains(t, page, "Alpha is picked as the winner of the tie")
 }
 
 // What a stale sheet would undo is on it: the scores of a row it removes,
@@ -1510,6 +1577,8 @@ func TestPublishAfterSettingsChange(t *testing.T) {
 	w := f.post(t, night+"/publish", "publish", old)
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
 	require.Zero(t, f.night(t, "2026-11-24").Released)
+
+	require.Contains(t, w.Body.String(), "where it was played: De Waag, downstairs, 19:30.", "what the retry records")
 
 	// The refused page is as stored, so its own form may act.
 	again := formFields(t, w.Body.String(), night+"/publish")
@@ -1599,6 +1668,7 @@ func TestScoresFormIncomplete(t *testing.T) {
 
 			if show != "" {
 				v.Set("show", show)
+				v.Del("save")
 			}
 
 			w := f.raw(t, http.MethodPost, night+"/scores", "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
@@ -1616,6 +1686,19 @@ func TestScoresFormIncomplete(t *testing.T) {
 		"twice":      func(v url.Values) { v.Add("r0-2", "8") },
 		"remove=0":   func(v url.Values) { v.Set("remove0", "0") },
 		"total":      func(v url.Values) { v.Del("total1") },
+		"spare":      func(v url.Values) { v.Set("name1", "B"); v.Set("remove1", "1") },
+		"no button":  func(v url.Values) { v.Del("save") },
+		"two":        func(v url.Values) { v.Set("show", "1") },
+		"empty show": func(v url.Values) { v.Set("show", ""); v.Del("save") },
+		"lost row": func(v url.Values) {
+			for name := range v {
+				if regexp.MustCompile(`^(name|team|players|total|sum|r)[0-9]`).MatchString(name) {
+					v.Del(name)
+				}
+			}
+
+			v.Set("rows", "0")
+		},
 	} {
 		v := formFields(t, page, night+"/scores")
 		change(v)
