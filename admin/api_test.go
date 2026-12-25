@@ -324,6 +324,8 @@ func TestAPIBody(t *testing.T) {
 		return f.raw(t, http.MethodPut, "/admin/api/nights/2026-11-24/results", "application/json", strings.NewReader(body))
 	}
 
+	const documented = 1 << 20 // the 1 MiB in api.md
+
 	one := `{"version":"` + f.version(t) + `","teams":[{"name":"A","scores":{"1":5},"match":{"new":true}}]}`
 
 	w := put(one + one)
@@ -337,16 +339,17 @@ func TestAPIBody(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	require.JSONEq(t, `{"error":"bad_json","field":"config.rounds"}`, w.Body.String())
 
-	w = put(`{"teams":[` + strings.Repeat(`{"name":"A"},`, maxUpload/12) + `{}]}`)
+	w = put(`{"teams":[` + strings.Repeat(`{"name":"A"},`, documented/12) + `{}]}`)
 	require.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
 	require.JSONEq(t, `{"error":"too_large"}`, w.Body.String())
 
-	w = put(one + strings.Repeat(" ", maxUpload))
+	full := one + strings.Repeat(" ", documented-len(one))
+	w = put(full + " ")
 	require.Equal(t, http.StatusRequestEntityTooLarge, w.Code, "padding counts")
 
 	require.Zero(t, f.changed)
 
-	w = put(one + "\n")
+	w = put(full)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 }
 

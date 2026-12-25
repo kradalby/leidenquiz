@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -173,6 +174,23 @@ func TestNextAfterPublish(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The day after a published night can be a quiz too, also when the clock
+// changes in between.
+func TestNextAfterPublishClockChange(t *testing.T) {
+	seed := dbtest.Seed
+	seed.Weekday = int64(time.Sunday)
+	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"), seed)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+	dbtest.Night(t, d, "2026-03-28", true, dbtest.Score{Team: "A", Points: 5})
+
+	s, h := newServer(t, d)
+	s.now = func() time.Time { return time.Date(2026, 3, 28, 22, 30, 0, 0, time.UTC) }
+
+	require.Contains(t, body(t, get(t, h, "/")), "Sunday 29 March, 20:00")
+	require.Contains(t, body(t, get(t, h, "/llms.txt")), "Next quiz: Sunday 29 March 2026, 20:00")
 }
 
 // 11 out of 10 is perfect too.
