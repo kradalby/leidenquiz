@@ -61,7 +61,7 @@ func season(t *testing.T) *db.DB {
 		dbtest.Score{Team: "Quizzly Bears", Points: 60},
 	)
 	require.NoError(t, d.SetRoundCaps(t.Context(), dbsqlc.SetRoundCapsParams{
-		RoundCaps: sql.NullString{String: "[100,100,100,100,100,100,100,100]", Valid: true}, Date: "2026-11-24",
+		RoundCaps: sql.NullString{String: "[100,100,100,100,100,100,100,80]", Valid: true}, Date: "2026-11-24",
 	}))
 	dbtest.Music(t, d, "2026-11-24", "Colours in the title", 10)
 	// Held back: scores, a full music round and a quizmaster, in a year with
@@ -133,7 +133,7 @@ func TestRoundBreakdown(t *testing.T) {
 	_, h := newServer(t, season(t))
 
 	b := body(t, get(t, h, "/rounds/2026-11-24"))
-	require.Equal(t, 1, strings.Count(b, `title="Perfect round"`))
+	require.Equal(t, 2, strings.Count(b, `title="Perfect round"`), "against each round's own maximum")
 	require.Contains(t, b, `<abbr title="Round 8">R8</abbr>`)
 	require.Contains(t, body(t, get(t, h, "/")), `href="/rounds/2026-11-24"`)
 	require.NotContains(t, body(t, get(t, h, "/rounds/2026-11-17")), "<abbr", "no rounds, no round columns")

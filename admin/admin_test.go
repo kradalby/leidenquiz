@@ -349,19 +349,20 @@ func TestTiePick(t *testing.T) {
 		dbtest.Score{Team: "A", Points: 70}, dbtest.Score{Team: "B", Points: 70}, dbtest.Score{Team: "C", Points: 60})
 
 	c := strconv.FormatInt(dbtest.Team(t, f.db, "C"), 10)
-	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, "/admin/nights/2026-11-24/tiebreak", "tiebreak", url.Values{"team": {c}}).Code, "not one of the tied")
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, "/admin/nights/2026-11-24/tiebreak", "tiebreak", url.Values{"version": {f.version(t)}, "team": {c}}).Code, "not one of the tied")
 
 	b := dbtest.Team(t, f.db, "B")
-	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/tiebreak", "tiebreak", url.Values{"team": {strconv.FormatInt(b, 10)}}).Code)
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/tiebreak", "tiebreak", url.Values{"version": {f.version(t)}, "team": {strconv.FormatInt(b, 10)}}).Code)
 	require.Equal(t, b, f.night(t, "2026-11-24").TiebreakTeamID.Int64)
 
-	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/tiebreak", "tiebreak", url.Values{"team": {""}}).Code)
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/tiebreak", "tiebreak", url.Values{"version": {f.version(t)}, "team": {""}}).Code)
 	require.False(t, f.night(t, "2026-11-24").TiebreakTeamID.Valid, "no pick: a shared win")
 
 	// An unbroken tie publishes as a shared win.
 	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/publish", "publish", url.Values{"released": {"1"}}).Code)
 
 	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/publish", "publish", url.Values{"released": {"0"}}).Code)
+	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/tiebreak", "tiebreak", url.Values{"version": {f.version(t)}, "team": {strconv.FormatInt(b, 10)}}).Code)
 	require.Equal(t, http.StatusSeeOther, f.post(t, "/admin/nights/2026-11-24/delete-results", "delete-results", url.Values{"confirm": {"1"}}).Code)
 	require.False(t, f.night(t, "2026-11-24").TiebreakTeamID.Valid, "deleting the scores clears the pick")
 }
@@ -549,14 +550,14 @@ func TestScoresFormSaves(t *testing.T) {
 		"version": {f.version(t)}, "rows": {"3"}, "rounds": {"2"}, "cap-1": {"10"}, "cap-2": {"12.5"},
 		"name0": {"Geen Idee"}, "team0": {"new"}, "players0": {"4"}, "r0-1": {"9"}, "r0-2": {"8,5"},
 		"name1": {"KWV"}, "total1": {"17"},
-		"name2": {""}, "r2-1": {"3"},
+		"name2": {"Gone"}, "r2-1": {"3"}, "remove2": {"1"},
 	})
 	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
 	require.Equal(t, 1, f.changed)
 
 	rows, err := f.db.ListNightResultsFull(t.Context(), "2026-11-24")
 	require.NoError(t, err)
-	require.Len(t, rows, 2, "a row without a name is skipped")
+	require.Len(t, rows, 2, "a removed row is skipped")
 	require.Equal(t, "Geen Idee", rows[0].TeamName)
 	require.Equal(t, int64(175), rows[0].Tenths)
 	require.Equal(t, `[90,85]`, rows[0].Rounds.String)
@@ -716,6 +717,10 @@ func formFields(t *testing.T, page, action string) url.Values {
 
 	v := url.Values{}
 	for _, tag := range regexp.MustCompile(`<input[^>]*>`).FindAllString(form, -1) {
+		if attr(tag, "type") == "checkbox" && !strings.Contains(tag, " checked") {
+			continue
+		}
+
 		v.Set(attr(tag, "name"), attr(tag, "value"))
 	}
 
@@ -1025,13 +1030,13 @@ func TestMergeMovesEverything(t *testing.T) {
 	require.NoError(t, f.db.SetTiebreak(t.Context(), dbsqlc.SetTiebreakParams{Date: "2026-11-24", TiebreakTeamID: sql.NullInt64{Int64: from, Valid: true}}))
 	require.NoError(t, f.db.InsertAlias(t.Context(), dbsqlc.InsertAliasParams{Spelling: "beers", TeamID: from}))
 
-	w := f.post(t, teamPath(into, "merge"), "merge", url.Values{"from": {strconv.FormatInt(from, 10)}})
+	w := f.post(t, teamPath(into, "merge"), "merge", url.Values{"from": {"Bears"}})
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code, "needs the box ticked")
 	require.Contains(t, w.Body.String(), "merge Bears into Quizzly Bears", "names what would merge")
 	require.Zero(t, f.changed)
 	require.Equal(t, from, f.night(t, "2026-11-24").TiebreakTeamID.Int64, "nothing moved")
 
-	w = f.post(t, teamPath(into, "merge"), "merge", url.Values{"from": {strconv.FormatInt(from, 10)}, "confirm": {"1"}})
+	w = f.post(t, teamPath(into, "merge"), "merge", url.Values{"from": {"Bears"}, "confirm": {"1"}})
 	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
 	require.Equal(t, 1, f.changed)
 
@@ -1052,13 +1057,13 @@ func TestMergeRefusesSharedNight(t *testing.T) {
 	f := newAdmin(t)
 	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 70}, dbtest.Score{Team: "B", Points: 60})
 
-	a, b := dbtest.Team(t, f.db, "A"), dbtest.Team(t, f.db, "B")
+	a := dbtest.Team(t, f.db, "A")
 
-	w := f.post(t, teamPath(a, "merge"), "merge", url.Values{"from": {strconv.FormatInt(b, 10)}, "confirm": {"1"}})
+	w := f.post(t, teamPath(a, "merge"), "merge", url.Values{"from": {"B"}, "confirm": {"1"}})
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
 	require.Contains(t, w.Body.String(), "2026-11-24")
 
-	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, teamPath(a, "merge"), "merge", url.Values{"from": {strconv.FormatInt(a, 10)}, "confirm": {"1"}}).Code, "not into itself")
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, teamPath(a, "merge"), "merge", url.Values{"from": {"A"}, "confirm": {"1"}}).Code, "not into itself")
 	require.Zero(t, f.changed)
 	require.Equal(t, int64(2), count(t, f, "2026-11-24"))
 }
@@ -1071,7 +1076,9 @@ func TestEditsStaleDryRuns(t *testing.T) {
 	dbtest.Night(t, f.db, "2026-11-17", false, dbtest.Score{Team: "Z", Points: 50})
 	x := dbtest.Team(t, f.db, "X")
 
-	a, b := dbtest.Team(t, f.db, "A"), dbtest.Team(t, f.db, "B")
+	a := dbtest.Team(t, f.db, "A")
+	dbtest.Team(t, f.db, "B")
+
 	edits := []struct {
 		path, form string
 		v          url.Values
@@ -1079,7 +1086,7 @@ func TestEditsStaleDryRuns(t *testing.T) {
 		{teamPath(a, "rename"), "rename", url.Values{"name": {"Aa"}}},
 		{teamPath(a, "alias"), "alias", url.Values{"spelling": {"ay"}}},
 		{teamPath(a, "unalias"), "unalias", url.Values{"spelling": {"ay"}}},
-		{teamPath(a, "merge"), "merge", url.Values{"from": {strconv.FormatInt(b, 10)}, "confirm": {"1"}}},
+		{teamPath(a, "merge"), "merge", url.Values{"from": {"B"}, "confirm": {"1"}}},
 		{"/admin/nights/2026-11-24/tiebreak", "tiebreak", url.Values{"team": {strconv.FormatInt(x, 10)}}},
 		{"/admin/nights/2026-11-24/publish", "publish", url.Values{"released": {"0"}}},
 		{"/admin/nights/2026-11-24/schedule", "schedule", nil},
@@ -1088,6 +1095,10 @@ func TestEditsStaleDryRuns(t *testing.T) {
 	}
 	for _, e := range edits {
 		before := f.version(t)
+		if e.form == "tiebreak" {
+			e.v.Set("version", before)
+		}
+
 		require.Equal(t, http.StatusSeeOther, f.post(t, e.path, e.form, e.v).Code, e.form)
 		require.NotEqual(t, before, f.version(t), e.form)
 	}
@@ -1109,13 +1120,6 @@ func TestScoresFormSuggestsAliases(t *testing.T) {
 }
 
 // A wrong type in a score names its row and round, like any bad score.
-func TestAPIWrongScoreType(t *testing.T) {
-	f := newAdmin(t)
-	w, rep := f.put(t, "2026-11-24", "?dry_run=1", team{"teams": []team{newTeam("A", 5), {"name": "B", "scores": team{"1": "9"}, "match": team{"new": true}}}})
-	require.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
-	require.Equal(t, []quiz.Problem{{Row: 2, Code: "bad_score", Round: 1}}, rep.Errors)
-}
-
 func TestTeamNamesMeetUploadRules(t *testing.T) {
 	f := newAdmin(t)
 	a := dbtest.Team(t, f.db, "A")
@@ -1158,13 +1162,134 @@ func TestDeleteResultsDropsCaps(t *testing.T) {
 	require.Equal(t, []float64{10, 10}, rep.Caps)
 }
 
-// A row removed by clearing its name leaves no round behind.
-func TestScoresFormClearedRowRounds(t *testing.T) {
+// A removed row leaves no round behind.
+func TestScoresFormRemovedRowRounds(t *testing.T) {
 	f := newAdmin(t)
 	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{
 		"version": {f.version(t)}, "rows": {"2"}, "rounds": {"8"},
-		"name0": {"A"}, "team0": {"new"}, "r0-1": {"5"}, "name1": {""}, "r1-8": {"5"},
+		"name0": {"A"}, "team0": {"new"}, "r0-1": {"5"}, "name1": {"B"}, "r1-8": {"5"}, "remove1": {"1"},
 	})
 	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
 	require.Equal(t, "[100]", f.night(t, "2026-11-24").RoundCaps.String)
+}
+
+// A pick answers the tie its page showed, not one that came after.
+func TestTiePickStale(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", false, dbtest.Score{Team: "A", Points: 7}, dbtest.Score{Team: "B", Points: 7}, dbtest.Score{Team: "C", Points: 5})
+	a, c := dbtest.Team(t, f.db, "A"), dbtest.Team(t, f.db, "C")
+
+	const target = "/admin/nights/2026-11-24/tiebreak"
+
+	old := formFields(t, f.get(t, "/admin/nights/2026-11-24").Body.String(), target)
+	old.Set("team", strconv.FormatInt(a, 10))
+
+	_, rep := f.put(t, "2026-11-24", "", team{"tiebreak_team_id": c, "teams": []team{known("A", 8), known("B", 7), known("C", 8)}})
+	require.True(t, rep.Saved)
+
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, target, "tiebreak", old).Code)
+	require.Equal(t, http.StatusUnprocessableEntity, f.post(t, target, "tiebreak", url.Values{"version": {f.version(t)}}).Code, "no team field is not no pick")
+	require.Equal(t, c, f.night(t, "2026-11-24").TiebreakTeamID.Int64)
+}
+
+// A team merged away since the page was opened must be picked again, not
+// matched by name to some other team.
+func TestScoresFormMergedPick(t *testing.T) {
+	f := newAdmin(t)
+	alpha, gamma := dbtest.Team(t, f.db, "Alpha"), dbtest.Team(t, f.db, "Gamma")
+	dbtest.Team(t, f.db, "Beta")
+
+	row := known("Beta", 5)
+	row["match"] = team{"team_id": alpha}
+	_, rep := f.put(t, "2026-11-24", "", team{"teams": []team{row}})
+	require.True(t, rep.Saved)
+
+	const target = "/admin/nights/2026-11-24/scores"
+
+	send := func(page string) *httptest.ResponseRecorder {
+		return f.raw(t, http.MethodPost, target, "application/x-www-form-urlencoded", strings.NewReader(formFields(t, page, target).Encode()))
+	}
+
+	page := f.get(t, "/admin/nights/2026-11-24").Body.String()
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(gamma, "merge"), "merge", url.Values{"from": {"alpha"}, "confirm": {"1"}}).Code)
+
+	w := send(page)
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "saving removes: Beta (Gamma).")
+	require.Contains(t, w.Body.String(), "Merged or deleted: pick again")
+
+	w = send(w.Body.String())
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "The picked team does not exist.")
+	require.Contains(t, w.Body.String(), "See row 1.")
+
+	rows, err := f.db.ListNightResults(t.Context(), "2026-11-24")
+	require.NoError(t, err)
+	require.Equal(t, gamma, rows[0].TeamID)
+}
+
+func TestScoresFormStaleRounds(t *testing.T) {
+	f := newAdmin(t)
+	_, rep := f.put(t, "2026-11-24", "", team{"teams": []team{newTeam("A", 5)}})
+	require.True(t, rep.Saved)
+
+	const target = "/admin/nights/2026-11-24/scores"
+
+	page := f.get(t, "/admin/nights/2026-11-24").Body.String()
+	_, rep = f.put(t, "2026-11-24", "", team{"config": team{"rounds": 2}, "teams": []team{known("A", 5)}})
+	require.True(t, rep.Saved)
+
+	w := f.raw(t, http.MethodPost, target, "application/x-www-form-urlencoded", strings.NewReader(formFields(t, page, target).Encode()))
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "Stored rounds now: 2; saving makes it 1.")
+}
+
+// Scores without a name, and a row lost on the way, are refused: only Remove
+// takes a team off.
+func TestScoresFormNeverDropsRows(t *testing.T) {
+	f := newAdmin(t)
+	dbtest.Night(t, f.db, "2026-11-24", true, dbtest.Score{Team: "A", Points: 60}, dbtest.Score{Team: "B", Points: 50})
+
+	const target = "/admin/nights/2026-11-24/scores"
+
+	page := f.get(t, "/admin/nights/2026-11-24").Body.String()
+	require.Contains(t, page, "saving changes the site at once")
+
+	send := func(edit func(url.Values)) *httptest.ResponseRecorder {
+		v := formFields(t, page, target)
+		edit(v)
+
+		return f.raw(t, http.MethodPost, target, "application/x-www-form-urlencoded", strings.NewReader(v.Encode()))
+	}
+
+	w := send(func(v url.Values) { v.Set("name1", "") })
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "Row 2: The name is empty.")
+
+	require.Equal(t, http.StatusUnprocessableEntity, send(func(v url.Values) { v.Del("name1") }).Code)
+	require.Equal(t, int64(2), count(t, f, "2026-11-24"))
+
+	w = send(func(v url.Values) { v.Set("remove1", "1") })
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+	require.Equal(t, int64(1), count(t, f, "2026-11-24"))
+}
+
+// A sheet with its rounds cleared saves totals and no rounds.
+func TestScoresFormClearsRounds(t *testing.T) {
+	f := newAdmin(t)
+	_, rep := f.put(t, "2026-11-24", "", team{"config": team{"max_points": 15}, "teams": []team{newTeam("A", 5)}})
+	require.True(t, rep.Saved)
+
+	w := f.post(t, "/admin/nights/2026-11-24/scores", "scores", url.Values{
+		"version": {f.version(t)}, "rows": {"1"}, "rounds": {"1"}, "cap-1": {""}, "name0": {"A"}, "r0-1": {""}, "total0": {"50"},
+	})
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+	require.Equal(t, "[]", f.night(t, "2026-11-24").RoundCaps.String)
+}
+
+func TestScoresFormSuggestsUnusedAlias(t *testing.T) {
+	f := newAdmin(t)
+	a := dbtest.Team(t, f.db, "Alpha")
+	require.Equal(t, http.StatusSeeOther, f.post(t, teamPath(a, "alias"), "alias", url.Values{"spelling": {"Bravo"}}).Code)
+	require.Contains(t, f.get(t, "/admin/nights/2026-11-24").Body.String(), `<option value="bravo">`)
 }

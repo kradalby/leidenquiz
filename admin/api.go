@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/kradalby/leidenquiz/db/dbsqlc"
@@ -21,7 +20,7 @@ import (
 //go:embed api.md
 var apiDocs string
 
-// Report is the API response and the admin form's preview.
+// Report is the API response to an upload or its dry run.
 type Report struct {
 	Saved      bool        `json:"saved"`
 	Version    string      `json:"version"`
@@ -51,7 +50,6 @@ var (
 	errStale     = errors.New("stale")
 	errNotPlayed = errors.New("not_played")
 	errDryRun    = errors.New("the query is not one dry_run")
-	errTrailing  = errors.New("data after the JSON document")
 	// errDiscard rolls back a dry run or a refused upload; the Report
 	// still says what would have happened.
 	errDiscard = errors.New("discard")
@@ -116,6 +114,10 @@ func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string,
 		return rep, errDiscard
 	}
 
+	// A pick must be a team the upload already names by id: a new team's id is
+	// not known before it is saved, so one that happens to fit is a mistake.
+	pickKnown := u.Tiebreak == 0 || slices.ContainsFunc(lines, func(l quiz.Line) bool { return l.TeamID == u.Tiebreak })
+
 	// A dry run writes too and then rolls back, so it meets every check a
 	// real upload does.
 	if err := q.EnsureNight(ctx, date); err != nil {
@@ -131,16 +133,14 @@ func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string,
 		return rep, err
 	}
 
-	// Stored caps stay unless the upload brings its own or has more rounds.
-	if u.Config != nil || stored == nil || len(caps) != len(stored) {
-		b, err := json.Marshal(caps)
-		if err != nil {
-			return rep, err
-		}
+	// Without a config these are the stored caps again.
+	b, err := json.Marshal(caps)
+	if err != nil {
+		return rep, err
+	}
 
-		if err := q.SetRoundCaps(ctx, dbsqlc.SetRoundCapsParams{Date: date, RoundCaps: optional(string(b))}); err != nil {
-			return rep, err
-		}
+	if err := q.SetRoundCaps(ctx, dbsqlc.SetRoundCapsParams{Date: date, RoundCaps: optional(string(b))}); err != nil {
+		return rep, err
 	}
 
 	tied, err := leaders(ctx, q, date)
@@ -157,7 +157,7 @@ func (a *Admin) applyUpload(ctx context.Context, q *dbsqlc.Queries, date string,
 	}
 
 	tb, ok := settleTiebreak(n.TiebreakTeamID, before, tied, u.Tiebreak)
-	if !ok {
+	if !ok || !pickKnown {
 		rep.Errors = []quiz.Problem{{Code: "bad_tiebreak"}}
 
 		return rep, errDiscard
@@ -490,29 +490,33 @@ func nullInt(n sql.NullInt64) *int64 {
 	return &n.Int64
 }
 
-// dryRun reads the upload's query. An empty one is a real upload; any other
-// must be exactly one dry_run, so a mangled or misspelt dry run never saves.
-// URL.Query would drop the malformed parts unseen.
+// dryRun reads the upload's query. None is a real upload; any other must be
+// exactly one dry_run with a documented value, so a mangled or misspelt dry
+// run never saves. URL.Query would drop the malformed parts unseen.
 func dryRun(raw string) (bool, error) {
+	if raw == "" {
+		return false, nil
+	}
+
 	query, err := url.ParseQuery(raw)
 	if err != nil {
 		return false, err
 	}
 
-	if len(query) == 0 {
-		return false, nil
+	if v := query["dry_run"]; len(query) == 1 && len(v) == 1 {
+		switch v[0] {
+		case "1", "true":
+			return true, nil
+		case "0", "false":
+			return false, nil
+		}
 	}
 
-	v := query["dry_run"]
-	if len(query) != 1 || len(v) != 1 {
-		return false, errDryRun
-	}
-
-	return strconv.ParseBool(v[0])
+	return false, errDryRun
 }
 
-// maxUpload bounds an upload body: MaxTeams rows of long names and 30
-// rounds fit well inside it.
+// maxUpload bounds an upload body: quiz.MaxTeams rows of quiz.MaxRounds fit
+// well inside it.
 const maxUpload = 1 << 20
 
 func (a *Admin) putResults(w http.ResponseWriter, r *http.Request) {
@@ -543,18 +547,13 @@ func (a *Admin) putResults(w http.ResponseWriter, r *http.Request) {
 		Version any `json:"version"`
 	}
 
-	// One JSON document: a second one after it would be silently dropped.
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxUpload))
-	var tooBig *http.MaxBytesError
-
-	if err = dec.Decode(&body); err == nil {
-		if err = dec.Decode(&struct{}{}); errors.Is(err, io.EOF) {
-			err = nil
-		} else if !errors.As(err, &tooBig) {
-			err = errTrailing
-		}
+	// Unmarshal takes one JSON document: a second one after it is an error.
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxUpload))
+	if err == nil {
+		err = json.Unmarshal(b, &body)
 	}
 
+	var tooBig *http.MaxBytesError
 	var wrongType *json.UnmarshalTypeError
 
 	switch {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/kradalby/leidenquiz/db/dbsqlc"
 	"github.com/kradalby/leidenquiz/db/dbtest"
+	"github.com/kradalby/leidenquiz/quiz"
 )
 
 type team = map[string]any
@@ -289,14 +290,14 @@ func TestAPIDryRunValues(t *testing.T) {
 
 	for _, q := range []string{
 		"?dry_run=yes", "?dry_run=", "?dry_run=2",
-		"?dry_run=1;", "?dry_run=%zz", "?dry_run=0&dry_run=1", "?dryrun=1", "?dry_run=0&x=1",
+		"?dry_run=1;", "?&", "?dry_run=f", "?dry_run=t", "?dry_run=TRUE", "?dry_run=%zz", "?dry_run=0&dry_run=1", "?dryrun=1", "?dry_run=0&x=1",
 	} {
 		w, _ := f.put(t, "2026-11-24", q, body)
 		require.Equal(t, http.StatusBadRequest, w.Code, q)
 		require.JSONEq(t, `{"error":"bad_dry_run"}`, w.Body.String(), q)
 	}
 
-	for _, q := range []string{"?dry_run=true", "?dry_run=1", "?dry_run=TRUE"} {
+	for _, q := range []string{"?dry_run=true", "?dry_run=1"} {
 		w, rep := f.put(t, "2026-11-24", q, body)
 		require.Equal(t, http.StatusOK, w.Code, q)
 		require.False(t, rep.Saved, q)
@@ -464,10 +465,17 @@ func TestAPITiebreak(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Equal(t, []string{"A", "C"}, rep.TiedFirst, "the dry run names the tie")
 
+	before, version := f.night(t, "2026-11-24"), f.version(t)
 	tie["tiebreak_team_id"] = dbtest.Team(t, f.db, "B")
 	w, rep = f.put(t, "2026-11-24", "", tie)
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code, "B is not tied for first")
 	require.Equal(t, "bad_tiebreak", rep.Errors[0].Code)
+	require.Equal(t, before, f.night(t, "2026-11-24"), "nothing was saved")
+	require.Equal(t, version, f.version(t))
+
+	stored, err := f.db.ListNightResults(t.Context(), "2026-11-24")
+	require.NoError(t, err)
+	require.Equal(t, int64(50), stored[2].Tenths)
 
 	tie["tiebreak_team_id"] = c
 	w, _ = f.put(t, "2026-11-24", "", tie)
@@ -506,4 +514,40 @@ func TestAPIReportsLiveNight(t *testing.T) {
 	_, rep = f.put(t, "2026-11-17", "?dry_run=1", team{"teams": []team{known("A", 5)}})
 	require.False(t, rep.Released)
 	require.Zero(t, rep.Replaces)
+}
+
+func TestAPIWrongScoreType(t *testing.T) {
+	f := newAdmin(t)
+	w, rep := f.put(t, "2026-11-24", "?dry_run=1", team{"teams": []team{newTeam("A", 5), {"name": "B", "scores": team{"1": "9"}, "match": team{"new": true}}}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
+	require.Equal(t, []quiz.Problem{{Row: 2, Code: "bad_score", Round: 1}}, rep.Errors)
+}
+
+// A new team has no id until it is saved, so a pick that would fit one is a
+// mistake.
+func TestAPITiebreakUnsavedTeam(t *testing.T) {
+	f := newAdmin(t)
+	w, rep := f.put(t, "2026-11-24", "?dry_run=1", team{"tiebreak_team_id": 1, "teams": []team{newTeam("A", 5), newTeam("B", 5)}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Equal(t, "bad_tiebreak", rep.Errors[0].Code)
+}
+
+// Every real upload needs the current version: none, a file's own number and
+// one from before an upload of known teams are all stale.
+func TestAPIVersionRequired(t *testing.T) {
+	f := newAdmin(t)
+	_, rep := f.put(t, "2026-11-24", "", team{"teams": []team{newTeam("A", 5)}})
+	first := rep.Version
+	_, rep = f.put(t, "2026-11-24", "", team{"teams": []team{known("A", 6)}})
+	require.True(t, rep.Saved)
+
+	for _, version := range []string{``, `"version":1,`, `"version":"` + first + `",`} {
+		w := f.raw(t, http.MethodPut, "/admin/api/nights/2026-11-24/results", "application/json",
+			strings.NewReader(`{`+version+`"teams":[{"name":"A","scores":{"1":1}}]}`))
+		require.Equal(t, http.StatusConflict, w.Code, version)
+	}
+
+	rows, err := f.db.ListNightResults(t.Context(), "2026-11-24")
+	require.NoError(t, err)
+	require.Equal(t, int64(60), rows[0].Tenths)
 }

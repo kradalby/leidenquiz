@@ -102,9 +102,8 @@ const (
 	// maxForm bounds a form body; the largest but scores, a night's music,
 	// is a few KB.
 	maxForm = 64 << 10
-	// maxScoresForm fits the largest scores sheet, maxRows of
-	// maxRounds with names of quiz.MaxName multibyte characters, all
-	// percent-encoded: about 600 KB.
+	// maxScoresForm fits the largest scores sheet: maxRows of maxRounds, with
+	// names of quiz.MaxName multibyte characters, all percent-encoded.
 	maxScoresForm = 1 << 20
 )
 
@@ -487,7 +486,7 @@ func (a *Admin) nightView(r *http.Request, date string) (ui.AdminNight, error) {
 		today := quiz.Today(a.now())
 		v = ui.AdminNight{Date: date, Today: date == today, Future: date > today, Defaults: st.StartTime + ", " + st.DefaultRoom}
 		v.Prompt = strings.NewReplacer("{admin}", adminOrigin(r), "{base}", a.site.BaseURL, "{date}", date).Replace(st.UploadPrompt)
-		v.Scores.Version = st.Version
+		v.Version, v.Scores.Version = st.Version, st.Version
 
 		teams, err := q.ListTeams(ctx)
 		if err != nil {
@@ -522,6 +521,13 @@ func (a *Admin) nightView(r *http.Request, date string) (ui.AdminNight, error) {
 			}
 		}
 
+		// One added by hand was on no sheet yet.
+		for _, al := range aliases {
+			if aliased[al.Spelling] {
+				v.Scores.Spellings = append(v.Scores.Spellings, al.Spelling)
+			}
+		}
+
 		n, err := q.GetNight(ctx, date)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -533,6 +539,7 @@ func (a *Admin) nightView(r *http.Request, date string) (ui.AdminNight, error) {
 
 		v.Stored = true
 		v.Start, v.Room, v.Note, v.Cancelled, v.Released = n.StartTime.String, n.Room.String, n.Note.String, n.Cancelled != 0, n.Released != 0
+		v.Scores.Live = v.Released
 		v.Quizmaster, v.Theme, v.Playlist = n.Quizmaster.String, n.MusicTheme.String, n.PlaylistUrl.String
 		v.PlayedVenue, v.PlayedRoom, v.PlayedTime = n.PlayedVenue.String, n.PlayedRoom.String, n.PlayedTime.String
 		v.Tiebreak = n.TiebreakTeamID.Int64
@@ -629,30 +636,9 @@ func typed(v *ui.AdminNight, r *http.Request) {
 	case "played":
 		v.PlayedVenue, v.PlayedRoom, v.PlayedTime = f.Get("venue"), f.Get("room"), f.Get("time")
 	case "scores":
-		rows, _ := formCount(f, "rows", maxRows)
-		rounds, _ := formCount(f, "rounds", maxRounds)
-		v.Scores.Version, v.Scores.Caps, v.Scores.Rows = f.Get("version"), make([]string, rounds), nil
-
-		for k := range rounds {
-			v.Scores.Caps[k] = f.Get("cap-" + strconv.Itoa(k+1))
-		}
-
-		for i := range rows {
-			n := strconv.Itoa(i)
-			row := ui.ScoreRow{Name: f.Get("name" + n), Team: f.Get("team" + n), Players: f.Get("players" + n), Total: f.Get("total" + n)}
-			empty := row.Name+row.Team+row.Players+row.Total == ""
-
-			for k := range rounds {
-				s := f.Get("r" + n + "-" + strconv.Itoa(k+1))
-				row.Rounds = append(row.Rounds, s)
-				empty = empty && s == ""
-			}
-
-			// The page adds blank rows again.
-			if !empty {
-				v.Scores.Rows = append(v.Scores.Rows, row)
-			}
-		}
+		// The page adds blank rows again.
+		caps, rows, _ := readSheet(f)
+		v.Scores.Version, v.Scores.Caps, v.Scores.Rows = f.Get("version"), caps, slices.DeleteFunc(rows, blankRow)
 
 		resize(&v.Scores, f)
 	}
@@ -900,6 +886,13 @@ func (a *Admin) savePlayed(w http.ResponseWriter, r *http.Request) {
 
 func (a *Admin) saveTiebreak(w http.ResponseWriter, r *http.Request) {
 	a.change(w, r, func(ctx context.Context, q *dbsqlc.Queries, date string) error {
+		// The pick answers the tie the page showed, not one that came after.
+		if version, err := q.GetVersion(ctx); err != nil {
+			return err
+		} else if r.PostForm.Get("version") != version || !r.PostForm.Has("team") {
+			return inputError("Not saved: something changed elsewhere since this page was opened. Check the tied teams and pick again.")
+		}
+
 		// No pick is a shared win.
 		if r.PostForm.Get("team") == "" {
 			return q.SetTiebreak(ctx, dbsqlc.SetTiebreakParams{Date: date})
@@ -1187,6 +1180,14 @@ func (a *Admin) saveScores(w http.ResponseWriter, r *http.Request) {
 	u, err := parseScores(r)
 	if err == nil {
 		err = a.db.InTx(ctx, func(q *dbsqlc.Queries) error {
+			// The sheet always says its rounds: none left means none, not
+			// the stored ones an upload without a config keeps.
+			if u.Config == nil {
+				if err := q.SetRoundCaps(ctx, dbsqlc.SetRoundCapsParams{Date: date}); err != nil {
+					return err
+				}
+			}
+
 			var err error
 			rep, err = a.applyUpload(ctx, q, date, u, false)
 
@@ -1257,20 +1258,30 @@ func (a *Admin) scoresAgain(w http.ResponseWriter, r *http.Request, date string,
 		notes = append(notes, compareStored(stored, &v.Scores, known)...)
 	}
 
-	// Problems count rows from 1 and skip the nameless ones, as parseScores does.
+	// Problems count rows from 1 without the removed ones, as parseScores does.
 	byRow := map[int]int{}
 	for i, row := range v.Scores.Rows {
-		if strings.TrimSpace(row.Name) != "" {
+		if !row.Remove {
 			byRow[len(byRow)+1] = i
 		}
 	}
 
+	var bad []string
+
 	for _, p := range problems {
 		if i, ok := byRow[p.Row]; ok {
+			if n := strconv.Itoa(i + 1); !slices.Contains(bad, n) {
+				bad = append(bad, n)
+			}
+
 			v.Scores.Rows[i].Problems = append(v.Scores.Rows[i].Problems, problemText(p))
 		} else {
 			notes = append(notes, problemText(p))
 		}
+	}
+
+	if len(bad) > 0 {
+		notes = append(notes, "See row "+strings.Join(bad, ", ")+".")
 	}
 
 	text := strings.Join(notes, " ")
@@ -1292,11 +1303,22 @@ func (a *Admin) scoresAgain(w http.ResponseWriter, r *http.Request, date string,
 // compareStored says where the typed sheet differs from what is stored:
 // under a row for its cells, else in the returned notes.
 func compareStored(stored ui.AdminScores, sheet *ui.AdminScores, known []quiz.KnownTeam) []string {
-	ids := map[string]string{}
+	ids, teams := map[string]string{}, map[string]string{}
 	for _, t := range known {
+		teams[strconv.FormatInt(t.ID, 10)] = t.Name
 		for _, k := range t.Keys {
 			ids[k] = strconv.FormatInt(t.ID, 10)
 		}
+	}
+
+	// label is a row's name, with its team when that is called otherwise.
+	label := func(row ui.ScoreRow) string {
+		name := cmp.Or(strings.TrimSpace(row.Name), "a row without a name")
+		if t := teams[row.Team]; t != "" && t != name {
+			name += " (" + t + ")"
+		}
+
+		return name
 	}
 
 	rows := map[string]ui.ScoreRow{}
@@ -1311,7 +1333,7 @@ func compareStored(stored ui.AdminScores, sheet *ui.AdminScores, known []quiz.Kn
 	same := true
 
 	for i, row := range sheet.Rows {
-		if strings.TrimSpace(row.Name) == "" {
+		if row.Remove {
 			continue
 		}
 
@@ -1322,7 +1344,7 @@ func compareStored(stored ui.AdminScores, sheet *ui.AdminScores, known []quiz.Kn
 
 		old, ok := rows[id]
 		if !ok {
-			added = append(added, row.Name)
+			added = append(added, label(row))
 
 			continue
 		}
@@ -1337,7 +1359,7 @@ func compareStored(stored ui.AdminScores, sheet *ui.AdminScores, known []quiz.Kn
 
 	for _, row := range stored.Rows {
 		if !onSheet[row.Team] {
-			removed = append(removed, row.Name)
+			removed = append(removed, label(row))
 		}
 	}
 
@@ -1356,6 +1378,10 @@ func compareStored(stored ui.AdminScores, sheet *ui.AdminScores, known []quiz.Kn
 
 	if len(added) > 0 {
 		notes = append(notes, "On your sheet but not stored: "+strings.Join(added, ", ")+".")
+	}
+
+	if saves := usedRounds(sheet.Caps, sheet.Rows); saves != stored.MinRounds {
+		notes = append(notes, fmt.Sprintf("Stored rounds now: %d; saving makes it %d.", stored.MinRounds, saves))
 	}
 
 	if len(caps) > 0 {
@@ -1415,7 +1441,7 @@ func problemText(p quiz.Problem) string {
 	case "bad_config":
 		return fmt.Sprintf("A round maximum is more than 0 and at most %d, with at most one decimal.", quiz.MaxPoints)
 	case "empty_name":
-		return "The name is empty."
+		return "The name is empty. To take the row off the sheet, tick Remove."
 	case "bad_name":
 		return fmt.Sprintf("The name is longer than %d characters or has characters that cannot be shown.", quiz.MaxName)
 	case "unknown_team":
@@ -1444,109 +1470,144 @@ func problemText(p quiz.Problem) string {
 // score is a plain decimal, comma or point; Plan checks the rest.
 var score = regexp.MustCompile(`^[0-9]{1,5}([.,][0-9]+)?$`)
 
-// parseScores reads the editor into an upload. A row without a name is
-// skipped: that is how a team is removed. Names go as typed, so an
-// unchanged one is saved unchanged. Rounds after the last one with a cap or
-// a score are left out, so a blank column never becomes a round.
+// readSheet reads the editor's maximums and rows as typed.
+func readSheet(f url.Values) ([]string, []ui.ScoreRow, error) {
+	n, err := formCount(f, "rows", maxRows)
+	rounds, rerr := formCount(f, "rounds", maxRounds)
+	err = errors.Join(err, rerr)
+
+	caps, rows := make([]string, rounds), make([]ui.ScoreRow, n)
+	for k := range caps {
+		caps[k] = f.Get("cap-" + strconv.Itoa(k+1))
+	}
+
+	for i := range rows {
+		n := strconv.Itoa(i)
+		// A row lost on the way must not read as a team taken off.
+		if !f.Has("name" + n) {
+			err = errors.Join(err, errForm)
+		}
+
+		row := ui.ScoreRow{
+			Name: f.Get("name" + n), Team: f.Get("team" + n), Players: f.Get("players" + n), Total: f.Get("total" + n),
+			Remove: f.Get("remove"+n) != "", Rounds: make([]string, rounds),
+		}
+		for k := range row.Rounds {
+			row.Rounds[k] = f.Get("r" + n + "-" + strconv.Itoa(k+1))
+		}
+
+		rows[i] = row
+	}
+
+	return caps, rows, err
+}
+
+// blankRow is a row nothing was typed in.
+func blankRow(r ui.ScoreRow) bool {
+	return strings.TrimSpace(r.Name+r.Team+r.Players+r.Total+strings.Join(r.Rounds, "")) == ""
+}
+
+// usedRounds is the last round with a maximum or a score that will be
+// saved, so a blank column never becomes a round.
+func usedRounds(caps []string, rows []ui.ScoreRow) int {
+	last := 0
+
+	used := func(cells []string) {
+		for k, v := range cells {
+			if strings.TrimSpace(v) != "" {
+				last = max(last, k+1)
+			}
+		}
+	}
+
+	used(caps)
+
+	for _, row := range rows {
+		if !row.Remove {
+			used(row.Rounds)
+		}
+	}
+
+	return last
+}
+
+// sheetPoints reads a score field; empty is nil.
+func sheetPoints(s, where string) (p *float64, err error) {
+	s = strings.TrimSpace(s)
+	if s != "" && !score.MatchString(s) {
+		err = inputError(fmt.Sprintf("%s: %q is not a score.", where, s))
+	} else if s != "" {
+		v, _ := strconv.ParseFloat(strings.Replace(s, ",", ".", 1), 64)
+		p = &v
+	}
+
+	return p, err
+}
+
+// parseScores reads the editor into an upload, without its blank and removed
+// rows. Names go as typed, for Plan to check as it does an upload's, so an
+// unchanged one is saved unchanged.
 func parseScores(r *http.Request) (quiz.Upload, error) {
-	f := r.PostForm
-	u := quiz.Upload{Version: f.Get("version")}
+	u := quiz.Upload{Version: r.PostForm.Get("version")}
 
-	rows, err := formCount(f, "rows", maxRows)
+	caps, rows, err := readSheet(r.PostForm)
 	if err != nil {
-		return u, err
+		return u, errForm
 	}
 
-	shown, err := formCount(f, "rounds", maxRounds)
-	if err != nil {
-		return u, err
-	}
-
-	rounds := 0
-
-	for k := 1; k <= shown; k++ {
-		used := strings.TrimSpace(f.Get("cap-"+strconv.Itoa(k))) != ""
-		for i := 0; i < rows && !used; i++ {
-			n := strconv.Itoa(i)
-			used = strings.TrimSpace(f.Get("name"+n)) != "" && strings.TrimSpace(f.Get("r"+n+"-"+strconv.Itoa(k))) != ""
-		}
-
-		if used {
-			rounds = k
-		}
-	}
-
+	rounds := usedRounds(caps, rows)
 	if rounds > 0 {
 		c := quiz.Config{Rounds: rounds, RoundMaxPoints: map[string]float64{}}
 
-		for k := 1; k <= rounds; k++ {
-			s := strings.TrimSpace(f.Get("cap-" + strconv.Itoa(k)))
-			if s == "" {
+		for k, s := range caps[:rounds] {
+			p, err := sheetPoints(s, fmt.Sprintf("Round %d maximum", k+1))
+			if err != nil {
+				return u, err
+			}
+
+			if p == nil {
 				continue
 			}
 
-			if !score.MatchString(s) {
-				return u, inputError(fmt.Sprintf("Round %d: the maximum must be a number of points.", k))
+			if *p == 0 {
+				return u, inputError(fmt.Sprintf("Round %d: the maximum must be more than 0.", k+1))
 			}
 
-			p, _ := strconv.ParseFloat(strings.Replace(s, ",", ".", 1), 64)
-			if p == 0 {
-				return u, inputError(fmt.Sprintf("Round %d: the maximum must be more than 0.", k))
-			}
-
-			c.RoundMaxPoints[strconv.Itoa(k)] = p
+			c.RoundMaxPoints[strconv.Itoa(k+1)] = *p
 		}
 
 		u.Config = &c
 	}
 
-	// number reads a score field; empty is nil.
-	number := func(name, where string) (p *float64, err error) {
-		s := strings.TrimSpace(f.Get(name))
-		if s != "" && !score.MatchString(s) {
-			err = inputError(fmt.Sprintf("%s: %q is not a score.", where, s))
-		} else if s != "" {
-			v, _ := strconv.ParseFloat(strings.Replace(s, ",", ".", 1), 64)
-			p = &v
-		}
-
-		return p, err
-	}
-
-	for i := range rows {
-		n := strconv.Itoa(i)
-
-		// Plan checks the name, as it does an upload's.
-		raw := f.Get("name" + n)
-		name := strings.TrimSpace(raw)
-
-		if name == "" {
+	for i, row := range rows {
+		if row.Remove || blankRow(row) {
 			continue
 		}
 
-		t := quiz.UploadTeam{Name: raw, Players: quiz.Players(strings.TrimSpace(f.Get("players" + n))), Scores: quiz.Scores{}}
+		name := cmp.Or(strings.TrimSpace(row.Name), "Row "+strconv.Itoa(i+1))
+		t := quiz.UploadTeam{Name: row.Name, Players: quiz.Players(strings.TrimSpace(row.Players)), Scores: quiz.Scores{}}
 
-		for k := 1; k <= rounds; k++ {
-			p, err := number("r"+n+"-"+strconv.Itoa(k), fmt.Sprintf("%s, round %d", name, k))
+		for k, s := range row.Rounds[:rounds] {
+			p, err := sheetPoints(s, fmt.Sprintf("%s, round %d", name, k+1))
 			if err != nil {
 				return u, err
 			}
 
 			if p != nil {
-				t.Scores[strconv.Itoa(k)] = *p
+				t.Scores[strconv.Itoa(k+1)] = *p
 			}
 		}
 
-		if t.Total, err = number("total"+n, name+", total"); err != nil {
+		if t.Total, err = sheetPoints(row.Total, name+", total"); err != nil {
 			return u, err
 		}
 
-		switch pick := f.Get("team" + n); pick {
+		switch row.Team {
 		case "":
 		case "new":
 			t.Match = &quiz.Match{New: true}
 		default:
-			id, err := strconv.ParseInt(pick, 10, 64)
+			id, err := strconv.ParseInt(row.Team, 10, 64)
 			if err != nil {
 				return u, inputError("Pick a team for " + name + ".")
 			}
@@ -1560,12 +1621,14 @@ func parseScores(r *http.Request) (quiz.Upload, error) {
 	return u, nil
 }
 
+var errForm = inputError("The form could not be read; reload the page.")
+
 // formCount reads a count the page wrote, bounded so a forged form cannot
 // make the server loop.
 func formCount(f url.Values, name string, most int) (int, error) {
 	n, err := strconv.Atoi(f.Get(name))
 	if err != nil || n < 0 || n > most {
-		return 0, inputError("The form could not be read; reload the page.")
+		return 0, errForm
 	}
 
 	return n, nil
@@ -1762,25 +1825,25 @@ func (a *Admin) deleteTeam(w http.ResponseWriter, r *http.Request) {
 // tie-break wins move over and its name becomes an alias.
 func (a *Admin) mergeTeam(w http.ResponseWriter, r *http.Request) {
 	a.writeTeam(w, r, func(ctx context.Context, q *dbsqlc.Queries, into dbsqlc.Team) error {
-		id, err := strconv.ParseInt(strings.TrimSpace(r.PostForm.Get("from")), 10, 64)
+		// By name: a mistyped number would be some other team.
+		name, err := text(r, "from", "The team to merge into "+into.Name, true)
 		if err != nil {
-			return inputError("Pick the team to merge into " + into.Name + ".")
+			return err
 		}
 
-		if id == into.ID {
-			return inputError("A team cannot be merged into itself.")
-		}
-
-		from, err := q.GetTeam(ctx, id)
+		from, err := q.GetTeamByKey(ctx, quiz.Key(name))
 		if errors.Is(err, sql.ErrNoRows) {
-			return errNoTeam
+			return inputError("No team is called " + name + ".")
 		}
 
 		if err != nil {
 			return err
 		}
 
-		// A mistyped number would fold in an unrelated team, for good.
+		if from.ID == into.ID {
+			return inputError("A team cannot be merged into itself.")
+		}
+
 		if r.PostForm.Get("confirm") != "1" {
 			return inputError("Tick the box to merge " + from.Name + " into " + into.Name + ".")
 		}

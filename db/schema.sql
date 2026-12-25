@@ -19,8 +19,8 @@ CREATE TABLE settings (
 ) STRICT;
 
 CREATE TABLE teams (
-  -- AUTOINCREMENT: a deleted team's id is never reused, so a pending import
-  -- review cannot land on a different team.
+  -- AUTOINCREMENT: a deleted team's id is never reused, so a pending dry
+  -- run cannot land on a different team.
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
   -- quiz.Key: whitespace collapsed and trimmed, then NFC, cases.Fold and NFC again.

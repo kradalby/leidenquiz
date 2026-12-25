@@ -98,10 +98,12 @@ func results(rs []Placed, rounds int) elem.Node {
 			name = append(name, elem.Span(attrs.Props{attrs.Class: "ml-2 rounded-full bg-chip px-2 py-0.5 text-xs font-medium whitespace-nowrap text-muted"}, elem.Text("7+ players")))
 		}
 
-		// The team stays in view while the rounds scroll on a phone.
+		// The team stays in view while the rounds scroll on a phone, so a long
+		// name must leave room for them.
 		cells := []elem.Node{
 			elem.Td(attrs.Props{attrs.Class: "w-12 py-3.5 pr-2 pl-5"}, placeChip(r.Place)),
-			elem.Th(attrs.Props{attrs.Scope: "row", attrs.Class: "sticky left-0 bg-white px-2 py-3.5 text-left font-semibold"}, name...),
+			elem.Th(attrs.Props{attrs.Scope: "row", attrs.Class: "sticky left-0 bg-white px-2 py-3.5 text-left font-semibold"},
+				elem.Div(attrs.Props{attrs.Class: "max-w-[45vw] wrap-break-word"}, name...)),
 		}
 		for i := range rounds {
 			cells = append(cells, roundCell(r, i))
