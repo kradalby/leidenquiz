@@ -410,6 +410,7 @@ func TestSettingsRefusesBadInput(t *testing.T) {
 		"no venue":          func(v url.Values) { v.Set("venue", " ") },
 		"day 7":             func(v url.Values) { v.Set("weekday", "7") },
 		"long note":         func(v url.Values) { v.Set("arrive", strings.Repeat("x", maxText+1)) },
+		"long prompt":       func(v url.Values) { v.Set("upload_prompt", strings.Repeat("x", maxPrompt+1)) },
 		"broken prompt":     func(v url.Values) { v.Set("upload_prompt", "Go\xff") },
 		"control in prompt": func(v url.Values) { v.Set("upload_prompt", "Go\x07") },
 	}
@@ -1471,6 +1472,11 @@ func TestScoresFormStaleRounds(t *testing.T) {
 	longer := url.Values{"version": {"old"}, "rows": {"1"}, "rounds": {"3"}, "name0": {"A"}, "r0-1": {"5"}, "cap-2": {"12"}, "cap-3": {"15"}}
 	w = f.post(t, target, "scores", longer)
 	require.Contains(t, w.Body.String(), "Stored rounds now: 2; saving makes it 3.")
+	require.NotContains(t, w.Body.String(), "Stored maximum now")
+
+	// Nor has a new night, which only offers some.
+	w = f.post(t, "/admin/nights/2026-11-17/scores", "scores", longer)
+	require.Contains(t, w.Body.String(), "Stored rounds now: 0; saving makes it 3.")
 	require.NotContains(t, w.Body.String(), "Stored maximum now")
 }
 

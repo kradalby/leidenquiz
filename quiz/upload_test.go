@@ -66,11 +66,11 @@ func TestPlanAliasKey(t *testing.T) {
 
 func TestPlanMatch(t *testing.T) {
 	lines, problems := plan(t, []KnownTeam{darkHorse},
-		UploadTeam{Name: "Drak Hrose", Scores: scores(5), Match: &Match{TeamID: 1, Remember: true, Name: "Renamed"}})
+		UploadTeam{Name: "Drak Hrose", Scores: scores(5), Match: &Match{TeamID: 1, New: true, Remember: true, Name: "Renamed"}})
 	require.Empty(t, problems)
 	require.Equal(t, "match", lines[0].How)
 	require.True(t, lines[0].Remember)
-	require.Equal(t, "Dark Horse", lines[0].Team, "match.name does not rename a known team")
+	require.Equal(t, "Dark Horse", lines[0].Team, "a team_id wins over new, and match.name does not rename")
 
 	_, problems = plan(t, []KnownTeam{darkHorse}, UploadTeam{Name: "X", Scores: scores(5), Match: &Match{TeamID: 99}})
 	require.Equal(t, []Problem{{Row: 1, Code: "unknown_team", Name: "X"}}, problems)
