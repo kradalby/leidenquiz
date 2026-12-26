@@ -11,7 +11,7 @@ import (
 )
 
 const getNight = `-- name: GetNight :one
-SELECT date, start_time, room, note, cancelled, quizmaster, played_venue, played_room, played_time, released, version, tiebreak_team_id, music_theme, playlist_url FROM nights WHERE date = ?
+SELECT date, start_time, room, note, cancelled, quizmaster, played_venue, played_room, played_time, released, tiebreak_team_id, music_theme, playlist_url, round_caps FROM nights WHERE date = ?
 `
 
 func (q *Queries) GetNight(ctx context.Context, date string) (Night, error) {
@@ -28,10 +28,10 @@ func (q *Queries) GetNight(ctx context.Context, date string) (Night, error) {
 		&i.PlayedRoom,
 		&i.PlayedTime,
 		&i.Released,
-		&i.Version,
 		&i.TiebreakTeamID,
 		&i.MusicTheme,
 		&i.PlaylistUrl,
+		&i.RoundCaps,
 	)
 	return i, err
 }
@@ -48,7 +48,7 @@ func (q *Queries) GetSeasonNote(ctx context.Context, year int64) (string, error)
 }
 
 const getSettings = `-- name: GetSettings :one
-SELECT id, weekday, start_time, fee_cents, arrive_note, venue_name, venue_address, map_url, booking_url, default_room FROM settings WHERE id = 1
+SELECT id, weekday, start_time, fee_cents, arrive_note, venue_name, venue_address, map_url, booking_url, default_room, upload_prompt, version FROM settings WHERE id = 1
 `
 
 func (q *Queries) GetSettings(ctx context.Context) (Setting, error) {
@@ -65,6 +65,8 @@ func (q *Queries) GetSettings(ctx context.Context) (Setting, error) {
 		&i.MapUrl,
 		&i.BookingUrl,
 		&i.DefaultRoom,
+		&i.UploadPrompt,
+		&i.Version,
 	)
 	return i, err
 }
@@ -106,7 +108,7 @@ func (q *Queries) ListAllTracks(ctx context.Context) ([]MusicTrack, error) {
 }
 
 const listNightsBetween = `-- name: ListNightsBetween :many
-SELECT date, start_time, room, note, cancelled, quizmaster, played_venue, played_room, played_time, released, version, tiebreak_team_id, music_theme, playlist_url FROM nights WHERE date >= ?1 AND date < ?2 ORDER BY date
+SELECT date, start_time, room, note, cancelled, quizmaster, played_venue, played_room, played_time, released, tiebreak_team_id, music_theme, playlist_url, round_caps FROM nights WHERE date >= ?1 AND date < ?2 ORDER BY date
 `
 
 type ListNightsBetweenParams struct {
@@ -135,10 +137,10 @@ func (q *Queries) ListNightsBetween(ctx context.Context, arg ListNightsBetweenPa
 			&i.PlayedRoom,
 			&i.PlayedTime,
 			&i.Released,
-			&i.Version,
 			&i.TiebreakTeamID,
 			&i.MusicTheme,
 			&i.PlaylistUrl,
+			&i.RoundCaps,
 		); err != nil {
 			return nil, err
 		}
@@ -194,7 +196,7 @@ func (q *Queries) ListPictureMeta(ctx context.Context, date string) ([]ListPictu
 }
 
 const listReleasedNights = `-- name: ListReleasedNights :many
-SELECT n.date, n.start_time, n.room, n.note, n.cancelled, n.quizmaster, n.played_venue, n.played_room, n.played_time, n.released, n.version, n.tiebreak_team_id, n.music_theme, n.playlist_url, (SELECT count(*) FROM results r WHERE r.date = n.date) AS teams
+SELECT n.date, n.start_time, n.room, n.note, n.cancelled, n.quizmaster, n.played_venue, n.played_room, n.played_time, n.released, n.tiebreak_team_id, n.music_theme, n.playlist_url, n.round_caps, (SELECT count(*) FROM results r WHERE r.date = n.date) AS teams
 FROM nights n
 WHERE n.released = 1 AND n.cancelled = 0 AND n.date >= ?1 AND n.date < ?2
 ORDER BY n.date DESC
@@ -216,10 +218,10 @@ type ListReleasedNightsRow struct {
 	PlayedRoom     sql.NullString `db:"played_room"`
 	PlayedTime     sql.NullString `db:"played_time"`
 	Released       int64          `db:"released"`
-	Version        string         `db:"version"`
 	TiebreakTeamID sql.NullInt64  `db:"tiebreak_team_id"`
 	MusicTheme     sql.NullString `db:"music_theme"`
 	PlaylistUrl    sql.NullString `db:"playlist_url"`
+	RoundCaps      sql.NullString `db:"round_caps"`
 	Teams          int64          `db:"teams"`
 }
 
@@ -244,10 +246,10 @@ func (q *Queries) ListReleasedNights(ctx context.Context, arg ListReleasedNights
 			&i.PlayedRoom,
 			&i.PlayedTime,
 			&i.Released,
-			&i.Version,
 			&i.TiebreakTeamID,
 			&i.MusicTheme,
 			&i.PlaylistUrl,
+			&i.RoundCaps,
 			&i.Teams,
 		); err != nil {
 			return nil, err
@@ -264,7 +266,7 @@ func (q *Queries) ListReleasedNights(ctx context.Context, arg ListReleasedNights
 }
 
 const listReleasedResults = `-- name: ListReleasedResults :many
-SELECT r.date, r.team_id, t.name AS team_name, r.halfpoints, r.big_team, n.tiebreak_team_id
+SELECT r.date, r.team_id, t.name AS team_name, r.tenths, r.rounds, r.big_team, n.tiebreak_team_id
 FROM results r
 JOIN nights n ON n.date = r.date
 JOIN teams t ON t.id = r.team_id
@@ -278,15 +280,16 @@ type ListReleasedResultsParams struct {
 }
 
 type ListReleasedResultsRow struct {
-	Date           string        `db:"date"`
-	TeamID         int64         `db:"team_id"`
-	TeamName       string        `db:"team_name"`
-	Halfpoints     int64         `db:"halfpoints"`
-	BigTeam        int64         `db:"big_team"`
-	TiebreakTeamID sql.NullInt64 `db:"tiebreak_team_id"`
+	Date           string         `db:"date"`
+	TeamID         int64          `db:"team_id"`
+	TeamName       string         `db:"team_name"`
+	Tenths         int64          `db:"tenths"`
+	Rounds         sql.NullString `db:"rounds"`
+	BigTeam        int64          `db:"big_team"`
+	TiebreakTeamID sql.NullInt64  `db:"tiebreak_team_id"`
 }
 
-// Results of published nights in [from, to), for standings.
+// Results of published nights in [from, to), for standings and round pages.
 func (q *Queries) ListReleasedResults(ctx context.Context, arg ListReleasedResultsParams) ([]ListReleasedResultsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listReleasedResults, arg.FromDate, arg.ToDate)
 	if err != nil {
@@ -300,7 +303,8 @@ func (q *Queries) ListReleasedResults(ctx context.Context, arg ListReleasedResul
 			&i.Date,
 			&i.TeamID,
 			&i.TeamName,
-			&i.Halfpoints,
+			&i.Tenths,
+			&i.Rounds,
 			&i.BigTeam,
 			&i.TiebreakTeamID,
 		); err != nil {
@@ -397,8 +401,8 @@ func (q *Queries) SeedSeasonNote(ctx context.Context, arg SeedSeasonNoteParams) 
 const seedSettings = `-- name: SeedSettings :exec
 INSERT INTO settings (
   id, weekday, start_time, fee_cents, arrive_note, venue_name,
-  venue_address, map_url, booking_url, default_room
-) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  venue_address, map_url, booking_url, default_room, upload_prompt
+) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (id) DO NOTHING
 `
 
@@ -412,6 +416,7 @@ type SeedSettingsParams struct {
 	MapUrl       string `db:"map_url"`
 	BookingUrl   string `db:"booking_url"`
 	DefaultRoom  string `db:"default_room"`
+	UploadPrompt string `db:"upload_prompt"`
 }
 
 // First run only: an existing row is never overwritten, but a bad seed
@@ -427,6 +432,7 @@ func (q *Queries) SeedSettings(ctx context.Context, arg SeedSettingsParams) erro
 		arg.MapUrl,
 		arg.BookingUrl,
 		arg.DefaultRoom,
+		arg.UploadPrompt,
 	)
 	return err
 }

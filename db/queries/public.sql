@@ -6,8 +6,8 @@ SELECT * FROM settings WHERE id = 1;
 -- still fails its CHECKs.
 INSERT INTO settings (
   id, weekday, start_time, fee_cents, arrive_note, venue_name,
-  venue_address, map_url, booking_url, default_room
-) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  venue_address, map_url, booking_url, default_room, upload_prompt
+) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (id) DO NOTHING;
 
 -- name: ListNightsBetween :many
@@ -18,8 +18,8 @@ SELECT * FROM nights WHERE date >= sqlc.arg(from_date) AND date < sqlc.arg(to_da
 SELECT * FROM nights WHERE date = ?;
 
 -- name: ListReleasedResults :many
--- Results of published nights in [from, to), for standings.
-SELECT r.date, r.team_id, t.name AS team_name, r.halfpoints, r.big_team, n.tiebreak_team_id
+-- Results of published nights in [from, to), for standings and round pages.
+SELECT r.date, r.team_id, t.name AS team_name, r.tenths, r.rounds, r.big_team, n.tiebreak_team_id
 FROM results r
 JOIN nights n ON n.date = r.date
 JOIN teams t ON t.id = r.team_id

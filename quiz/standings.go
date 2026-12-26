@@ -11,10 +11,13 @@ type Result struct {
 	Date   string
 	TeamID int64
 	Team   string
-	// Half is points times two.
-	Half int64
+	// Tenths is points times ten.
+	Tenths int64
 	// Big is a team of more than MaxEligiblePlayers: it scores, never wins.
 	Big bool
+	// Rounds is tenths per round, nil = unrecorded; a nil slice is a
+	// totals-only row.
+	Rounds []*int64
 }
 
 // Night is the results of one date and the admin's tie-break pick, if any.
@@ -27,11 +30,11 @@ type Night struct {
 // Places ranks a night's teams by score, "1224" style: tied teams share a
 // place and the next place skips. Every team counts, 7+ or not.
 func Places(results []Result) map[int64]int {
-	sorted := slices.SortedFunc(slices.Values(results), func(a, b Result) int { return cmp.Compare(b.Half, a.Half) })
+	sorted := slices.SortedFunc(slices.Values(results), func(a, b Result) int { return cmp.Compare(b.Tenths, a.Tenths) })
 
 	out := make(map[int64]int, len(sorted))
 	for i, r := range sorted {
-		if i > 0 && r.Half == sorted[i-1].Half {
+		if i > 0 && r.Tenths == sorted[i-1].Tenths {
 			out[r.TeamID] = out[sorted[i-1].TeamID]
 		} else {
 			out[r.TeamID] = i + 1
@@ -50,9 +53,9 @@ func Leaders(results []Result) []int64 {
 	for _, r := range results {
 		switch {
 		case r.Big:
-		case r.Half > top:
-			top, ids = r.Half, append(ids[:0], r.TeamID)
-		case r.Half == top:
+		case r.Tenths > top:
+			top, ids = r.Tenths, append(ids[:0], r.TeamID)
+		case r.Tenths == top:
 			ids = append(ids, r.TeamID)
 		}
 	}
@@ -60,20 +63,16 @@ func Leaders(results []Result) []int64 {
 	return ids
 }
 
-// Winner is the night's one winner: the single eligible leader, or the
-// tie-break pick when it is one of several tied leaders. A tie nobody broke
-// and a night without eligible teams have no winner.
-func Winner(n Night) (int64, bool) {
+// Winners is the tie-break pick when it is one of several tied leaders,
+// else every eligible leader: a tie nobody broke is a shared win. A night
+// without eligible teams has none.
+func Winners(n Night) []int64 {
 	leaders := Leaders(n.Results)
-
-	switch {
-	case len(leaders) == 1:
-		return leaders[0], true
-	case len(leaders) > 1 && slices.Contains(leaders, n.Tiebreak):
-		return n.Tiebreak, true
-	default:
-		return 0, false
+	if len(leaders) > 1 && slices.Contains(leaders, n.Tiebreak) {
+		return []int64{n.Tiebreak}
 	}
+
+	return leaders
 }
 
 // Row is one team's season.
@@ -81,7 +80,7 @@ type Row struct {
 	Rank   int
 	TeamID int64
 	Name   string
-	Half   int64
+	Tenths int64
 	Wins   int
 	Played int
 	// Last is the team's places on its last five nights, oldest first.
@@ -90,13 +89,13 @@ type Row struct {
 	Big bool
 }
 
-// AvgHalf is the average score per night, in half points.
-func (r Row) AvgHalf() float64 {
+// AvgTenths is the average score per night, in tenths.
+func (r Row) AvgTenths() float64 {
 	if r.Played == 0 {
 		return 0
 	}
 
-	return float64(r.Half) / float64(r.Played)
+	return float64(r.Tenths) / float64(r.Played)
 }
 
 // Standings adds up a season, ranked by points or by wins then points.
@@ -109,7 +108,7 @@ func Standings(nights []Night, byWins bool) []Row {
 
 	for _, n := range nights {
 		places := Places(n.Results)
-		winner, won := Winner(n)
+		winners := Winners(n)
 
 		for _, r := range n.Results {
 			row, ok := rows[r.TeamID]
@@ -120,25 +119,25 @@ func Standings(nights []Night, byWins bool) []Row {
 
 			// The name as it is now: results carry the team's current name.
 			row.Name = r.Team
-			row.Half += r.Half
+			row.Tenths += r.Tenths
 			row.Played++
 			row.Big = r.Big
 			row.Last = append(row.Last, places[r.TeamID])
 
-			if won && winner == r.TeamID {
+			if slices.Contains(winners, r.TeamID) {
 				row.Wins++
 			}
 		}
 	}
 
-	// Points fit far below 1<<32 half points, so wins in the high bits order
+	// Points fit far below 1<<32 tenths, so wins in the high bits order
 	// by wins then points.
 	key := func(r *Row) int64 {
 		if byWins {
-			return int64(r.Wins)<<32 | r.Half
+			return int64(r.Wins)<<32 | r.Tenths
 		}
 
-		return r.Half
+		return r.Tenths
 	}
 
 	out := make([]Row, 0, len(rows))

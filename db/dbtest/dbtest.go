@@ -3,14 +3,16 @@ package dbtest
 
 import (
 	"database/sql"
+	"encoding/json"
+	"math"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/kradalby/leidenquiz/db"
 	"github.com/kradalby/leidenquiz/db/dbsqlc"
+	"github.com/kradalby/leidenquiz/quiz"
 )
 
 // Seed is the settings row every test database starts with.
@@ -24,6 +26,7 @@ var Seed = dbsqlc.SeedSettingsParams{
 	MapUrl:       "https://maps.example/burcht",
 	BookingUrl:   "https://book.example/burcht",
 	DefaultRoom:  "upstairs, in the Grand Café",
+	UploadPrompt: db.DefaultPrompt,
 }
 
 // Open is an empty, migrated database in tb's temp dir.
@@ -42,6 +45,8 @@ type Score struct {
 	Team   string
 	Points float64
 	Big    bool
+	// Rounds is points per round; nil stores a totals-only row.
+	Rounds []float64
 }
 
 // Night stores a night with scores, creating teams by name as needed.
@@ -49,7 +54,7 @@ func Night(tb testing.TB, d *db.DB, date string, released bool, scores ...Score)
 	tb.Helper()
 
 	ctx := tb.Context()
-	require.NoError(tb, d.EnsureNight(ctx, dbsqlc.EnsureNightParams{Date: date, Version: date}))
+	require.NoError(tb, d.EnsureNight(ctx, date))
 
 	if released {
 		require.NoError(tb, d.SetReleased(ctx, dbsqlc.SetReleasedParams{Date: date, Released: 1}))
@@ -63,8 +68,21 @@ func Night(tb testing.TB, d *db.DB, date string, released bool, scores ...Score)
 			big = 1
 		}
 
+		var rounds sql.NullString
+		if s.Rounds != nil {
+			ts := make([]int64, len(s.Rounds))
+			for i, p := range s.Rounds {
+				ts[i] = int64(math.Round(p * 10))
+			}
+
+			b, err := json.Marshal(ts)
+			require.NoError(tb, err)
+
+			rounds = sql.NullString{String: string(b), Valid: true}
+		}
+
 		require.NoError(tb, d.InsertResult(ctx, dbsqlc.InsertResultParams{
-			Date: date, TeamID: id, Halfpoints: int64(s.Points * 2), Rounds: sql.NullString{}, BigTeam: big, RawName: s.Team,
+			Date: date, TeamID: id, Tenths: int64(math.Round(s.Points * 10)), Rounds: rounds, BigTeam: big, RawName: s.Team,
 		}))
 	}
 }
@@ -73,7 +91,7 @@ func Night(tb testing.TB, d *db.DB, date string, released bool, scores ...Score)
 func Team(tb testing.TB, d *db.DB, name string) int64 {
 	tb.Helper()
 
-	key := strings.ToLower(name)
+	key := quiz.Key(name)
 
 	t, err := d.GetTeamByKey(tb.Context(), key)
 	if err == nil {
@@ -93,7 +111,7 @@ func Music(tb testing.TB, d *db.DB, date, theme string, n int) {
 	tb.Helper()
 
 	ctx := tb.Context()
-	require.NoError(tb, d.EnsureNight(ctx, dbsqlc.EnsureNightParams{Date: date, Version: date}))
+	require.NoError(tb, d.EnsureNight(ctx, date))
 	require.NoError(tb, d.SetNightInfo(ctx, dbsqlc.SetNightInfoParams{
 		Date: date, MusicTheme: sql.NullString{String: theme, Valid: true},
 	}))

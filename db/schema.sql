@@ -9,15 +9,23 @@ CREATE TABLE settings (
   venue_address TEXT NOT NULL,
   map_url TEXT NOT NULL,
   booking_url TEXT NOT NULL,
-  default_room TEXT NOT NULL
+  default_room TEXT NOT NULL,
+  upload_prompt TEXT NOT NULL DEFAULT '',
+  -- Random; renewed by every admin write that could change what an upload
+  -- dry run said or what publishing, deleting or merging on an open page
+  -- would do, settings included, so a stale one is refused. One for all
+  -- nights: a team edit changes how any night's names match, and a night
+  -- without a row has nothing else to hold it.
+  version TEXT NOT NULL DEFAULT (lower(hex(randomblob(16))))
 ) STRICT;
 
 CREATE TABLE teams (
-  -- AUTOINCREMENT: a deleted team's id is never reused, so a pending import
-  -- review cannot land on a different team.
+  -- AUTOINCREMENT: a deleted team's id is never reused, so a pending dry
+  -- run cannot land on a different team.
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
-  -- cases.Fold(norm.NFC(trim(name))): two teams never differ only by case.
+  -- quiz.Key: whitespace collapsed and trimmed, then NFC, cases.Fold and NFC again.
+  -- Two teams never differ only by case or spacing.
   name_key TEXT NOT NULL UNIQUE
 ) STRICT;
 
@@ -35,16 +43,16 @@ CREATE TABLE nights (
   played_room TEXT,
   played_time TEXT CHECK (played_time IS NULL OR played_time GLOB '[0-2][0-9]:[0-5][0-9]'),
   released INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1)),
-  -- Random; new on create and on every results write, so a stale import
-  -- review is refused.
-  version TEXT NOT NULL,
   tiebreak_team_id INTEGER REFERENCES teams (id),
   music_theme TEXT,
-  playlist_url TEXT
+  playlist_url TEXT,
+  -- JSON array of tenths: the most each round can score.
+  round_caps TEXT
 ) STRICT;
 
 CREATE TABLE team_aliases (
-  -- cases.Fold(norm.NFC(trim(raw))): exact spellings only, never fuzzy.
+  -- quiz.Key of the raw name, as name_key: exact spellings only, never
+  -- fuzzy.
   spelling TEXT PRIMARY KEY NOT NULL,
   team_id INTEGER NOT NULL REFERENCES teams (id) ON DELETE CASCADE
 ) STRICT;
@@ -52,10 +60,11 @@ CREATE TABLE team_aliases (
 CREATE TABLE results (
   date TEXT NOT NULL REFERENCES nights (date) ON DELETE CASCADE,
   team_id INTEGER NOT NULL REFERENCES teams (id),
-  -- Points times two: half points without floats.
-  halfpoints INTEGER NOT NULL CHECK (halfpoints >= 0),
-  -- JSON array of halfpoints per round, when the source had rounds.
+  -- Points times ten: tenths without floats.
+  tenths INTEGER NOT NULL CHECK (tenths >= 0),
+  -- JSON array of tenths per round, null = unrecorded.
   rounds TEXT,
+  players INTEGER,
   big_team INTEGER NOT NULL DEFAULT 0 CHECK (big_team IN (0, 1)),
   raw_name TEXT NOT NULL,
   PRIMARY KEY (date, team_id)

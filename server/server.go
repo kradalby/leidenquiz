@@ -232,19 +232,19 @@ func (s *Server) buildHome(ctx context.Context, q *dbsqlc.Queries) (*elem.Elemen
 
 	today := quiz.Today(s.now())
 
-	ov, err := overrides(ctx, q, today)
+	ov, from, err := overrides(ctx, q, today)
 	if err != nil {
 		return nil, err
 	}
 
 	d := defaults(st)
 
-	first, err := quiz.Occurrences(d, ov, today, 1)
+	first, err := quiz.Occurrences(d, ov, from, 1)
 	if err != nil {
 		return nil, err
 	}
 
-	next, ok, err := quiz.Next(d, ov, today, lookahead)
+	next, ok, err := quiz.Next(d, ov, from, lookahead)
 	if err != nil {
 		return nil, err
 	}
@@ -269,6 +269,10 @@ func (s *Server) buildHome(ctx context.Context, q *dbsqlc.Queries) (*elem.Elemen
 		Season:   season,
 		Top:      quiz.Podium(quiz.Standings(nights, false)),
 	}
+	if len(nights) > 0 {
+		h.Latest = nights[len(nights)-1].Date
+	}
+
 	if first[0].Cancelled {
 		h.Skipped = &first[0]
 	}
@@ -504,14 +508,12 @@ func (s *Server) llms(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 
-		today := quiz.Today(s.now())
-
-		ov, err := overrides(ctx, q, today)
+		ov, from, err := overrides(ctx, q, quiz.Today(s.now()))
 		if err != nil {
 			return err
 		}
 
-		next, ok, err := quiz.Next(defaults(st), ov, today, lookahead)
+		next, ok, err := quiz.Next(defaults(st), ov, from, lookahead)
 		if err != nil {
 			return err
 		}
