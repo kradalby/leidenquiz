@@ -43,7 +43,8 @@ func scores(points ...float64) map[string]float64 {
 }
 
 // put uploads body to a night and decodes the report. A body without a
-// version gets the current one, as if from a dry run just before.
+// version gets the current one, as if from a dry run just before. No dry run
+// may leave a trace.
 func (f *fixture) put(t *testing.T, date, query string, body any) (*httptest.ResponseRecorder, Report) {
 	t.Helper()
 
@@ -58,7 +59,19 @@ func (f *fixture) put(t *testing.T, date, query string, body any) (*httptest.Res
 	b, err := json.Marshal(body)
 	require.NoError(t, err)
 
+	version, changed := f.version(t), f.changed
+	before, err := f.db.ListNightResultsFull(t.Context(), date)
+	require.NoError(t, err)
+
 	w := f.raw(t, http.MethodPut, "/admin/api/nights/"+date+"/results"+query, "application/json", bytes.NewReader(b))
+
+	if strings.Contains(query, "dry_run=1") {
+		after, err := f.db.ListNightResultsFull(t.Context(), date)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+		require.Equal(t, version, f.version(t))
+		require.Equal(t, changed, f.changed)
+	}
 
 	var rep Report
 	if w.Code == http.StatusOK || w.Code == http.StatusUnprocessableEntity {
@@ -558,8 +571,11 @@ func TestAPITiebreakNewTie(t *testing.T) {
 
 	for _, pick := range []int64{dbtest.Team(t, f.db, "B"), a} {
 		same["tiebreak_team_id"] = pick
+		stored := f.night(t, "2026-11-24")
 		_, rep = f.put(t, "2026-11-24", "?dry_run=1", same)
 		require.Equal(t, pick, rep.Tiebreak)
+		require.False(t, rep.Saved)
+		require.Equal(t, stored, f.night(t, "2026-11-24"), "a preview picks nobody")
 		_, rep = f.put(t, "2026-11-24", "", same)
 		require.Equal(t, pick, rep.Tiebreak)
 		require.Equal(t, pick, f.night(t, "2026-11-24").TiebreakTeamID.Int64)
