@@ -78,6 +78,10 @@ func (f *fixture) put(t *testing.T, date, query string, body any) (*httptest.Res
 		_ = json.Unmarshal(w.Body.Bytes(), &rep)
 	}
 
+	if w.Code == http.StatusOK {
+		require.Equal(t, f.version(t), rep.Version, "the one to send next")
+	}
+
 	return w, rep
 }
 
