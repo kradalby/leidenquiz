@@ -223,7 +223,7 @@ func TestRoundOverMaximum(t *testing.T) {
 func TestTiedNights(t *testing.T) {
 	d := dbtest.Open(t)
 	dbtest.Night(t, d, "2026-11-24", true,
-		dbtest.Score{Team: "Alpha", Points: 70}, dbtest.Score{Team: "Zulu", Points: 70}, dbtest.Score{Team: "Mid", Points: 60})
+		dbtest.Score{Team: "Zulu", Points: 70}, dbtest.Score{Team: "Alpha", Points: 70}, dbtest.Score{Team: "Mid", Points: 60})
 	_, h := newServer(t, d)
 
 	b := body(t, get(t, h, "/rounds/2026-11-24"))

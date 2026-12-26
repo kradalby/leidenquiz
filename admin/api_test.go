@@ -90,6 +90,26 @@ func TestAPIDocs(t *testing.T) {
 	require.Contains(t, w.Body.String(), "dry_run=1")
 	require.NotContains(t, w.Body.String(), "{base}")
 	require.NotContains(t, w.Body.String(), "{admin}")
+
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://quiz.tailnet.example/admin/api", nil)
+	require.Equal(t, "https://quiz.tailnet.example", adminOrigin(r))
+}
+
+// A path that is no date is no night to save.
+func TestAPIBadDate(t *testing.T) {
+	f := newAdmin(t)
+	version := f.version(t)
+
+	w, _ := f.put(t, "2026-02-30", "", team{"teams": []team{newTeam("A", 5)}})
+	require.Equal(t, http.StatusNotFound, w.Code)
+	require.Equal(t, version, f.version(t))
+	require.Zero(t, f.changed)
+	require.NotContains(t, f.get(t, "/admin/api/nights/2026-02-30").Body.String(), "no_night")
+}
+
+func TestAPIToday(t *testing.T) {
+	w, _ := newAdmin(t).put(t, "2026-12-01", "", team{"teams": []team{newTeam("A", 5)}})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 }
 
 func TestAPITeams(t *testing.T) {
@@ -101,6 +121,7 @@ func TestAPITeams(t *testing.T) {
 	w := f.get(t, "/admin/api/teams")
 	require.Equal(t, http.StatusOK, w.Code)
 
+	require.Equal(t, "application/json", w.Header().Get("Content-Type"))
 	require.JSONEq(t, `[{"id":`+strconv.FormatInt(id, 10)+`,"name":"Dark Horse","aliases":["dh"],"nights":1,"last_played":"2026-11-24"}]`, w.Body.String())
 }
 
@@ -624,6 +645,9 @@ func TestAPIReadBack(t *testing.T) {
 		{"team_id":`+strconv.FormatInt(kwv, 10)+`,"team":"KWV","raw_name":"Wish","total":17,"rounds":[9,8],"players":7,"big_team":true},
 		{"team_id":`+strconv.FormatInt(rep.Rows[1].TeamID, 10)+`,"team":"B","raw_name":"B","total":5,"rounds":[5,null],"players":null,"big_team":false}
 	]}`, body)
+
+	dbtest.Night(t, f.db, "2026-11-17", false, dbtest.Score{Team: "B", Points: 50})
+	require.Contains(t, f.get(t, "/admin/api/nights/2026-11-17").Body.String(), `"total":50,"rounds":null`)
 }
 
 // Every real upload needs the current version: none, a file's own number and

@@ -164,8 +164,10 @@ func TestPlanNewCollides(t *testing.T) {
 }
 
 func TestPlanUnmatched(t *testing.T) {
-	_, problems := plan(t, []KnownTeam{darkHorse}, UploadTeam{Name: "Nobody", Scores: scores(5)})
-	require.Equal(t, []Problem{{Row: 1, Code: "unmatched_name", Name: "Nobody"}}, problems)
+	lines, problems := plan(t, []KnownTeam{darkHorse},
+		UploadTeam{Name: "Nobody", Scores: scores(5)}, UploadTeam{Name: "Gone", Scores: scores(5), Match: &Match{TeamID: 9}})
+	require.Equal(t, []Problem{{Row: 1, Code: "unmatched_name", Name: "Nobody"}, {Row: 2, Code: "unknown_team", Name: "Gone"}}, problems)
+	require.Empty(t, lines[0].How+lines[1].How, "matched by nothing")
 }
 
 func TestPlanDuplicate(t *testing.T) {
@@ -210,6 +212,7 @@ func TestPlanBounds(t *testing.T) {
 		{"bad rounds, good cap", &Config{Rounds: -1, RoundMaxPoints: map[string]Number{"1": 10}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
 		{"max rounds", &Config{Rounds: MaxRounds}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, nil},
 		{"huge cap", &Config{MaxPoints: MaxPoints + 1}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
+		{"most questions", &Config{QuestionsPerRound: MaxPoints}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, []int64{MaxPoints * 10}},
 		{"huge questions", &Config{QuestionsPerRound: MaxPoints + 1}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
 		{"huge round cap", &Config{RoundMaxPoints: map[string]Number{"1": MaxPoints + 1}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
 		{"negative cap is unset", &Config{MaxPoints: -5, RoundMaxPoints: map[string]Number{"1": -1}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, []int64{100}},
@@ -302,8 +305,10 @@ func TestPlanCaps(t *testing.T) {
 	require.Equal(t, []int64{120, 100}, caps)
 
 	up.Config = &Config{Rounds: 3, MaxPoints: 15}
-	_, caps, _ = Plan(up, []KnownTeam{darkHorse}, []int64{120})
-	require.Equal(t, []int64{150, 150, 150}, caps)
+	for _, stored := range [][]int64{{120}, {120, 120, 120, 120}} {
+		_, caps, _ = Plan(up, []KnownTeam{darkHorse}, stored)
+		require.Equal(t, []int64{150, 150, 150}, caps, "the config's rounds, more or fewer")
+	}
 }
 
 func TestPlanPlayers(t *testing.T) {
@@ -318,6 +323,7 @@ func TestPlanPlayers(t *testing.T) {
 		{"", false, false},
 		{"four", false, true},
 		{"0", false, true},
+		{"1", false, false},
 		{"4.5", false, true},
 		{"100", true, false},
 		{"101", false, true},
@@ -367,7 +373,7 @@ func TestPlanNullScores(t *testing.T) {
 	var u Upload
 	require.NoError(t, json.Unmarshal([]byte(`{"teams":[
 		{"name":"Dark Horse","scores":{"1":9,"2":null,"3":4}},
-		{"name":"B","scores":{"1":null}}]}`), &u))
+		{"name":"B","scores":{"1":null,"30":null}}]}`), &u))
 
 	lines, _, problems := Plan(u, []KnownTeam{darkHorse, {ID: 2, Name: "B", Keys: []string{"b"}}}, nil)
 	require.Equal(t, []Problem{{Row: 2, Code: "no_scores"}}, problems)
@@ -570,6 +576,9 @@ func TestParsePoints(t *testing.T) {
 		got, ok := ParsePoints(typed)
 		require.True(t, ok, typed)
 		require.InDelta(t, want, got, 0, typed)
+
+		_, ok = ParsePoints(" " + typed + "\t")
+		require.True(t, ok, "%s with spaces around it", typed)
 	}
 
 	for _, typed := range []string{"", "1,000", "7.55", "7.", ".5", "-1", "1e1", "x"} {
