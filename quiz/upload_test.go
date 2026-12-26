@@ -211,6 +211,7 @@ func TestPlanBounds(t *testing.T) {
 		{"too many rounds", &Config{Rounds: MaxRounds + 1}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
 		{"bad rounds, good cap", &Config{Rounds: -1, RoundMaxPoints: map[string]Number{"1": 10}}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
 		{"max rounds", &Config{Rounds: MaxRounds}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, nil},
+		{"most cap", &Config{MaxPoints: MaxPoints}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, []int64{MaxPoints * 10}},
 		{"huge cap", &Config{MaxPoints: MaxPoints + 1}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
 		{"most questions", &Config{QuestionsPerRound: MaxPoints}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, nil, []int64{MaxPoints * 10}},
 		{"huge questions", &Config{QuestionsPerRound: MaxPoints + 1}, UploadTeam{Name: "Dark Horse", Scores: scores(5)}, []Problem{{Code: "bad_config"}}, nil},
@@ -402,6 +403,9 @@ func TestPlanTooManyTeams(t *testing.T) {
 	teams := make([]UploadTeam, MaxTeams+1)
 	_, problems := plan(t, nil, teams...)
 	require.Equal(t, []Problem{{Code: "too_many_teams"}}, problems)
+
+	_, problems = plan(t, nil, teams[1:]...)
+	require.Len(t, problems, 2*MaxTeams, "as many as allowed are read: each lacks a name and scores")
 }
 
 // Two rows may carry one label when each picks its own team; only a key

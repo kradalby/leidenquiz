@@ -187,11 +187,13 @@ func TestAPIStale(t *testing.T) {
 
 func TestAPIUnmatched(t *testing.T) {
 	f := newAdmin(t)
-	w, rep := f.put(t, "2026-11-24", "", team{"teams": []team{known("Nobody", 5)}})
+	w, rep := f.put(t, "2026-11-24", "", team{"teams": []team{newTeam("Good", 5), known("Nobody", 5)}})
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
-	require.Equal(t, "unmatched_name", rep.Errors[0].Code)
+	require.Equal(t, []quiz.Problem{{Row: 2, Code: "unmatched_name", Name: "Nobody"}}, rep.Errors)
+	_, err := f.db.GetTeamByKey(t.Context(), "good")
+	require.ErrorIs(t, err, sql.ErrNoRows, "one bad row refuses them all")
 	require.Zero(t, f.changed)
-	_, err := f.db.GetNight(t.Context(), "2026-11-24")
+	_, err = f.db.GetNight(t.Context(), "2026-11-24")
 	require.ErrorIs(t, err, sql.ErrNoRows)
 }
 
@@ -334,9 +336,12 @@ func TestAPIDryRunValues(t *testing.T) {
 	require.ErrorIs(t, err, sql.ErrNoRows, "nothing was saved")
 	require.Zero(t, f.changed)
 
-	w, rep := f.put(t, "2026-11-24", "?dry_run=false", body)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	require.True(t, rep.Saved)
+	for q, date := range map[string]string{"?dry_run=false": "2026-11-24", "?dry_run=0": "2026-11-17"} {
+		w, rep := f.put(t, date, q, team{"teams": []team{newTeam("A"+date, 5)}})
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.True(t, rep.Saved, q)
+		require.Equal(t, int64(1), count(t, f, date))
+	}
 }
 
 func TestAPIBody(t *testing.T) {
@@ -371,6 +376,9 @@ func TestAPIBody(t *testing.T) {
 	require.Zero(t, f.changed)
 
 	w = put(full)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	w = f.raw(t, http.MethodPut, "/admin/api/nights/2026-11-24/results?dry_run=1", "application/json; charset=utf-8", strings.NewReader(`{"teams":[{"name":"A","total":5}]}`))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 }
 
@@ -540,7 +548,24 @@ func TestAPITiebreakNewTie(t *testing.T) {
 	_, rep := f.put(t, "2026-11-24", "?dry_run=1", team{"teams": []team{known("A", 8), known("B", 8), known("C", 5)}})
 	require.Equal(t, a, rep.Tiebreak, "the dry run says the pick stays")
 
-	w, rep := f.put(t, "2026-11-24", "", team{"teams": []team{known("A", 8), known("B", 8), known("C", 5)}})
+	// Another pick replaces the stored one, when it may win.
+	version := f.version(t)
+	same := team{"tiebreak_team_id": dbtest.Team(t, f.db, "C"), "teams": []team{known("A", 7), known("B", 7), known("C", 6)}}
+	w, rep := f.put(t, "2026-11-24", "", same)
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Equal(t, "bad_tiebreak", rep.Errors[0].Code)
+	require.Equal(t, version, f.version(t))
+
+	for _, pick := range []int64{dbtest.Team(t, f.db, "B"), a} {
+		same["tiebreak_team_id"] = pick
+		_, rep = f.put(t, "2026-11-24", "?dry_run=1", same)
+		require.Equal(t, pick, rep.Tiebreak)
+		_, rep = f.put(t, "2026-11-24", "", same)
+		require.Equal(t, pick, rep.Tiebreak)
+		require.Equal(t, pick, f.night(t, "2026-11-24").TiebreakTeamID.Int64)
+	}
+
+	w, rep = f.put(t, "2026-11-24", "", team{"teams": []team{known("A", 8), known("B", 8), known("C", 5)}})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Equal(t, a, rep.Tiebreak, "A and B still tie")
 	require.Equal(t, a, f.night(t, "2026-11-24").TiebreakTeamID.Int64)
