@@ -1466,6 +1466,12 @@ func TestScoresFormStaleRounds(t *testing.T) {
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
 	require.Contains(t, w.Body.String(), "Stored rounds now: 2; saving makes it 1.")
 	require.Contains(t, w.Body.String(), "Stored maximum now: round 2: 12.")
+
+	// A round only the sheet has is stored with no maximum at all.
+	longer := url.Values{"version": {"old"}, "rows": {"1"}, "rounds": {"3"}, "name0": {"A"}, "r0-1": {"5"}, "cap-2": {"12"}, "cap-3": {"15"}}
+	w = f.post(t, target, "scores", longer)
+	require.Contains(t, w.Body.String(), "Stored rounds now: 2; saving makes it 3.")
+	require.NotContains(t, w.Body.String(), "Stored maximum now")
 }
 
 // Scores without a name, and a row lost on the way, are refused: only Remove

@@ -309,6 +309,12 @@ func TestPlanCaps(t *testing.T) {
 		_, caps, _ = Plan(up, []KnownTeam{darkHorse}, stored)
 		require.Equal(t, []int64{150, 150, 150}, caps, "the config's rounds, more or fewer")
 	}
+
+	up.Config.Rounds = 1
+	lines, caps, problems := Plan(up, []KnownTeam{darkHorse}, []int64{120, 120, 120})
+	require.Empty(t, problems)
+	require.Equal(t, []int64{150, 150}, caps, "a later round that was scored counts")
+	require.Equal(t, int64(100), lines[0].Tenths)
 }
 
 func TestPlanPlayers(t *testing.T) {

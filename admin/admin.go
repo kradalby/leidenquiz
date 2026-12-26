@@ -1415,7 +1415,7 @@ func compareStored(stored ui.AdminScores, sheet *ui.AdminScores) []string {
 	// An empty maximum is saved as 10.
 	most := func(caps []string, k int) string { return cmp.Or(cell(caps, k), "10") }
 
-	for k := range max(len(stored.Caps), len(sheet.Caps)) {
+	for k := range stored.MinRounds {
 		if was := most(stored.Caps, k); was != most(sheet.Caps, k) {
 			caps = append(caps, fmt.Sprintf("round %d: %s", k+1, was))
 		}
