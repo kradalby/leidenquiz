@@ -51,7 +51,7 @@ type DB struct {
 var errPath = errors.New("database path must not contain ? or #")
 
 // Open opens (creating if needed) the database at path, migrates it and seeds
-// the settings row and the 2026 season note on first run.
+// the settings row on first run, and sets the notes of the archive seasons.
 func Open(ctx context.Context, path string, seed dbsqlc.SeedSettingsParams) (*DB, error) {
 	if strings.ContainsAny(path, "?#") {
 		return nil, fmt.Errorf("%w: %q", errPath, path)
@@ -92,11 +92,18 @@ func Open(ctx context.Context, path string, seed dbsqlc.SeedSettingsParams) (*DB
 			return fmt.Errorf("seed settings: %w", err)
 		}
 
-		// The first season on the site starts mid-year.
-		return q.SeedSeasonNote(ctx, dbsqlc.SeedSeasonNoteParams{
-			Year: 2026,
-			Note: "2026 is the first season on this site. Some early quizzes are missing, so the numbers are best effort.",
-		})
+		// The admin has no form for these, so writing them on every open loses
+		// nothing.
+		for year := int64(2023); year <= 2026; year++ {
+			if err := q.SetSeasonNote(ctx, dbsqlc.SetSeasonNoteParams{
+				Year: year,
+				Note: "Not every quiz is in the archive, so the numbers are best effort.",
+			}); err != nil {
+				return fmt.Errorf("season note %d: %w", year, err)
+			}
+		}
+
+		return nil
 	})
 	if err != nil {
 		s.Close()

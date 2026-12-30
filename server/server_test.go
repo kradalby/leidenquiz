@@ -394,7 +394,7 @@ func TestEmptyInstall(t *testing.T) {
 	require.Equal(t, http.StatusOK, get(t, h, "/leaderboard?season=2026").Code, "the season it shows can be asked for")
 
 	require.Contains(t, body(t, get(t, h, "/")), "No results yet this season.")
-	require.Contains(t, body(t, get(t, h, "/leaderboard")), "2026 is the first season on this site", "the note is seeded")
+	require.Contains(t, body(t, get(t, h, "/leaderboard")), "Not every quiz is in the archive", "the note is seeded")
 	require.Contains(t, body(t, get(t, h, "/leaderboard")), "Leaderboard <em class=\"text-red\">2026</em>")
 	require.Contains(t, body(t, get(t, h, "/music")), "No music rounds yet.")
 }

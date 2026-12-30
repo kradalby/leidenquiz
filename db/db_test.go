@@ -21,6 +21,8 @@ func TestSeedOnlyOnFirstRun(t *testing.T) {
 	d, err := db.Open(t.Context(), path, dbtest.Seed)
 	require.NoError(t, err)
 
+	require.NoError(t, d.SetSeasonNote(t.Context(), dbsqlc.SetSeasonNoteParams{Year: 2026, Note: "The first season."}))
+
 	edited := dbsqlc.UpdateSettingsParams{
 		Weekday: 3, StartTime: "19:30", FeeCents: 400, VenueName: "De Waag", VenueAddress: "Aalmarkt 21, Leiden", DefaultRoom: "downstairs",
 	}
@@ -34,6 +36,12 @@ func TestSeedOnlyOnFirstRun(t *testing.T) {
 	st, err := d.GetSettings(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, "De Waag", st.VenueName, "a restart keeps the admin's settings")
+
+	for _, year := range []int64{2023, 2026} {
+		note, err := d.GetSeasonNote(t.Context(), year)
+		require.NoError(t, err)
+		require.Contains(t, note, "Not every quiz", "a restart replaces an older note")
+	}
 }
 
 // Litestream runs as another user in the owner's group and writes to the

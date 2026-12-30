@@ -384,20 +384,6 @@ func (q *Queries) ListTracks(ctx context.Context, date string) ([]MusicTrack, er
 	return items, nil
 }
 
-const seedSeasonNote = `-- name: SeedSeasonNote :exec
-INSERT INTO seasons (year, note) VALUES (?, ?) ON CONFLICT (year) DO NOTHING
-`
-
-type SeedSeasonNoteParams struct {
-	Year int64  `db:"year"`
-	Note string `db:"note"`
-}
-
-func (q *Queries) SeedSeasonNote(ctx context.Context, arg SeedSeasonNoteParams) error {
-	_, err := q.db.ExecContext(ctx, seedSeasonNote, arg.Year, arg.Note)
-	return err
-}
-
 const seedSettings = `-- name: SeedSettings :exec
 INSERT INTO settings (
   id, weekday, start_time, fee_cents, arrive_note, venue_name,
