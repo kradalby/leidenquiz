@@ -26,10 +26,10 @@ type Night struct {
 	PlayedRoom     sql.NullString `db:"played_room"`
 	PlayedTime     sql.NullString `db:"played_time"`
 	Released       int64          `db:"released"`
-	Version        string         `db:"version"`
 	TiebreakTeamID sql.NullInt64  `db:"tiebreak_team_id"`
 	MusicTheme     sql.NullString `db:"music_theme"`
 	PlaylistUrl    sql.NullString `db:"playlist_url"`
+	RoundCaps      sql.NullString `db:"round_caps"`
 }
 
 type Picture struct {
@@ -41,12 +41,13 @@ type Picture struct {
 }
 
 type Result struct {
-	Date       string         `db:"date"`
-	TeamID     int64          `db:"team_id"`
-	Halfpoints int64          `db:"halfpoints"`
-	Rounds     sql.NullString `db:"rounds"`
-	BigTeam    int64          `db:"big_team"`
-	RawName    string         `db:"raw_name"`
+	Date    string         `db:"date"`
+	TeamID  int64          `db:"team_id"`
+	Tenths  int64          `db:"tenths"`
+	Rounds  sql.NullString `db:"rounds"`
+	Players sql.NullInt64  `db:"players"`
+	BigTeam int64          `db:"big_team"`
+	RawName string         `db:"raw_name"`
 }
 
 type Season struct {
@@ -65,6 +66,8 @@ type Setting struct {
 	MapUrl       string `db:"map_url"`
 	BookingUrl   string `db:"booking_url"`
 	DefaultRoom  string `db:"default_room"`
+	UploadPrompt string `db:"upload_prompt"`
+	Version      string `db:"version"`
 }
 
 type Team struct {

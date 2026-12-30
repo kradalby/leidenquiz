@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -57,9 +58,12 @@ func season(t *testing.T) *db.DB {
 		dbtest.Score{Team: "The Know-It-Ales", Points: 70, Big: true},
 	)
 	dbtest.Night(t, d, "2026-11-24", true,
-		dbtest.Score{Team: "Conquistadors", Points: 71.5},
+		dbtest.Score{Team: "Conquistadors", Points: 71.5, Rounds: []float64{10, 9, 8.5, 9, 9, 9, 9, 8}},
 		dbtest.Score{Team: "Quizzly Bears", Points: 60},
 	)
+	require.NoError(t, d.SetRoundCaps(t.Context(), dbsqlc.SetRoundCapsParams{
+		RoundCaps: sql.NullString{String: "[100,100,100,100,100,100,100,80]", Valid: true}, Date: "2026-11-24",
+	}))
 	dbtest.Music(t, d, "2026-11-24", "Colours in the title", 10)
 	// Held back: scores, a full music round and a quizmaster, in a year with
 	// public nights and in a year of its own.
@@ -126,6 +130,115 @@ func TestPagesGolden(t *testing.T) {
 	}
 }
 
+func TestRoundBreakdown(t *testing.T) {
+	_, h := newServer(t, season(t))
+
+	b := body(t, get(t, h, "/rounds/2026-11-24"))
+	require.Equal(t, 2, strings.Count(b, `title="Perfect round"`), "against each round's own maximum")
+	require.Contains(t, b, `<abbr title="Round 8">R8</abbr>`)
+	require.Contains(t, body(t, get(t, h, "/")), `href="/rounds/2026-11-24"`)
+	require.NotContains(t, body(t, get(t, h, "/rounds/2026-11-17")), "<abbr", "no rounds, no round columns")
+}
+
+// A round nobody wrote down is a dash, not a zero.
+func TestRoundUnrecorded(t *testing.T) {
+	d := dbtest.Open(t)
+	dbtest.Night(t, d, "2026-11-24", true)
+	require.NoError(t, d.InsertResult(t.Context(), dbsqlc.InsertResultParams{
+		Date: "2026-11-24", TeamID: dbtest.Team(t, d, "A"), Tenths: 90, Rounds: sql.NullString{String: "[90,null]", Valid: true}, RawName: "A",
+	}))
+
+	_, h := newServer(t, d)
+	w := get(t, h, "/rounds/2026-11-24")
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Contains(t, body(t, w), ">–<")
+}
+
+// A quiz published on its own night is the last one, not the next.
+func TestNextAfterPublish(t *testing.T) {
+	for name, tt := range map[string]struct {
+		released  bool
+		cancelled string
+		next      string
+		skipped   string // the date the page says has no quiz
+	}{
+		"not published":           {false, "", "1 December", ""},
+		"published":               {true, "", "8 December", ""},
+		"next week cancelled":     {true, "2026-12-08", "15 December", "8 December"},
+		"published and cancelled": {true, "2026-12-01", "8 December", "1 December"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := dbtest.Open(t)
+			dbtest.Night(t, d, "2026-12-01", tt.released, dbtest.Score{Team: "A", Points: 5})
+
+			if tt.cancelled != "" {
+				require.NoError(t, d.EnsureNight(t.Context(), tt.cancelled))
+				require.NoError(t, d.SetSchedule(t.Context(), dbsqlc.SetScheduleParams{Date: tt.cancelled, Cancelled: 1}))
+			}
+
+			_, h := newServer(t, d)
+			home := body(t, get(t, h, "/"))
+			require.Contains(t, home, "Tuesday "+tt.next+", 20:00")
+			require.Contains(t, body(t, get(t, h, "/llms.txt")), "Next quiz: Tuesday "+tt.next+" 2026, 20:00")
+
+			if tt.skipped == "" {
+				require.NotContains(t, home, "No quiz on")
+			} else {
+				require.Contains(t, home, "No quiz on Tuesday "+tt.skipped+".")
+			}
+		})
+	}
+}
+
+// The day after a published night can be a quiz too, also when the clock
+// changes in between.
+func TestNextAfterPublishClockChange(t *testing.T) {
+	seed := dbtest.Seed
+	seed.Weekday = int64(time.Sunday)
+	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"), seed)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+	dbtest.Night(t, d, "2026-03-28", true, dbtest.Score{Team: "A", Points: 5})
+
+	s, h := newServer(t, d)
+	s.now = func() time.Time { return time.Date(2026, 3, 28, 22, 30, 0, 0, time.UTC) }
+
+	require.Contains(t, body(t, get(t, h, "/")), "Sunday 29 March, 20:00")
+	require.Contains(t, body(t, get(t, h, "/llms.txt")), "Next quiz: Sunday 29 March 2026, 20:00")
+}
+
+// 11 out of 10 is perfect too.
+func TestRoundOverMaximum(t *testing.T) {
+	d := dbtest.Open(t)
+	dbtest.Night(t, d, "2026-11-24", true,
+		dbtest.Score{Team: "Alpha", Points: 20, Rounds: []float64{11, 9}}, dbtest.Score{Team: "Beta", Points: 17, Rounds: []float64{9, 8}})
+	require.NoError(t, d.SetRoundCaps(t.Context(), dbsqlc.SetRoundCapsParams{RoundCaps: sql.NullString{String: "[100,100]", Valid: true}, Date: "2026-11-24"}))
+	_, h := newServer(t, d)
+
+	b := body(t, get(t, h, "/rounds/2026-11-24"))
+	require.Equal(t, 1, strings.Count(b, `title="Perfect round"`))
+	require.Contains(t, b, "is a perfect round", "the legend, also when the last team has none")
+}
+
+func TestTiedNights(t *testing.T) {
+	d := dbtest.Open(t)
+	dbtest.Night(t, d, "2026-11-24", true,
+		dbtest.Score{Team: "Zulu", Points: 70}, dbtest.Score{Team: "Alpha", Points: 70}, dbtest.Score{Team: "Mid", Points: 60})
+	_, h := newServer(t, d)
+
+	b := body(t, get(t, h, "/rounds/2026-11-24"))
+	require.Equal(t, 2, strings.Count(b, ">Joint winner<"), "an unbroken tie is a shared win")
+	require.Contains(t, body(t, get(t, h, "/leaderboard")), "Alpha &amp; Zulu, 70")
+
+	require.NoError(t, d.SetTiebreak(t.Context(), dbsqlc.SetTiebreakParams{Date: "2026-11-24", TiebreakTeamID: sql.NullInt64{Int64: dbtest.Team(t, d, "Zulu"), Valid: true}}))
+	_, h = newServer(t, d)
+
+	b = body(t, get(t, h, "/rounds/2026-11-24"))
+	require.Equal(t, 1, strings.Count(b, ">Winner<"))
+	require.NotContains(t, b, "Joint winner")
+	require.Less(t, strings.Index(b, "Zulu"), strings.Index(b, "Alpha"), "the tie-break winner leads its tie")
+}
+
 func TestStatusAndValidation(t *testing.T) {
 	_, h := newServer(t, season(t))
 
@@ -186,7 +299,7 @@ func TestCancelledNightOnHome(t *testing.T) {
 	d := dbtest.Open(t)
 	// Every Tuesday in December off: the next quiz is in January.
 	for _, date := range []string{"2026-12-01", "2026-12-08", "2026-12-15", "2026-12-22", "2026-12-29"} {
-		require.NoError(t, d.EnsureNight(t.Context(), dbsqlc.EnsureNightParams{Date: date, Version: date}))
+		require.NoError(t, d.EnsureNight(t.Context(), date))
 		require.NoError(t, d.SetSchedule(t.Context(), dbsqlc.SetScheduleParams{
 			Date: date, Cancelled: 1, Note: sql.NullString{String: "Christmas break", Valid: true},
 		}))

@@ -20,11 +20,11 @@ tailnet. Open <http://localhost:56670/admin/> to set the venue and nights.
 
 | Package          | What                                                                    |
 | ---------------- | ----------------------------------------------------------------------- |
-| `quiz`           | the rules: schedule, places, winner, standings                          |
+| `quiz`           | the rules: schedule, places, winner, standings, score upload checks     |
 | `db`             | SQLite: `schema.sql` (squibble), `queries/` (sqlc)                      |
 | `ui`             | every page, elem-go                                                     |
 | `server`         | public handlers through the `kra/render` cache, robots/sitemap/llms.txt |
-| `admin`          | tailnet admin behind `kra/tsauth`                                       |
+| `admin`          | tailnet admin behind `kra/tsauth`: nights, scores, teams, upload API    |
 | `static`         | Tailwind input and font build                                           |
 | `cmd/leidenquiz` | the `serve` command                                                     |
 
@@ -37,6 +37,9 @@ Public pages are on the local listener only; a reverse proxy puts them on the
 internet. The tailnet node serves `/admin/`, `/static/` and the ops endpoints.
 
 - `/admin/` needs the grant `kradalby.no/cap/leidenquiz` with `{"admin": true}`.
+  That covers the score upload API under `/admin/api/` (described at
+  `/admin/api`), so the machine an LLM agent uploads from needs the grant
+  too.
 - `/metrics`, `/debug/` and the rest need `kradalby.no/cap/ops`; see
   `kra/web/README.md`.
 

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -40,27 +41,33 @@ func str(n sql.NullString) *string {
 // cancellations; overrides are loaded for exactly that span.
 const lookahead = 5 * 53
 
-// overrides reads the stored nights from today on.
-func overrides(ctx context.Context, q *dbsqlc.Queries, today string) (map[string]quiz.Override, error) {
-	from, err := time.Parse(time.DateOnly, today)
+// overrides reads the stored nights from today on, and the first date the
+// next quiz can be on: once tonight's is published, it is the last one.
+func overrides(ctx context.Context, q *dbsqlc.Queries, today string) (out map[string]quiz.Override, from string, err error) {
+	day, err := time.Parse(time.DateOnly, today)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	rows, err := q.ListNightsBetween(ctx, dbsqlc.ListNightsBetweenParams{
 		FromDate: today,
-		ToDate:   from.AddDate(0, 0, 7*lookahead+7).Format(time.DateOnly),
+		ToDate:   day.AddDate(0, 0, 7*lookahead+7).Format(time.DateOnly),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("nights: %w", err)
+		return nil, "", fmt.Errorf("nights: %w", err)
 	}
 
-	out := make(map[string]quiz.Override, len(rows))
+	from = today
+	out = make(map[string]quiz.Override, len(rows))
 	for _, n := range rows {
 		out[n.Date] = quiz.Override{Start: str(n.StartTime), Room: str(n.Room), Note: str(n.Note), Cancelled: n.Cancelled != 0}
+
+		if n.Date == today && n.Released != 0 && n.Cancelled == 0 {
+			from = day.AddDate(0, 0, 1).Format(time.DateOnly)
+		}
 	}
 
-	return out, nil
+	return out, from, nil
 }
 
 // seasons is the newest year with public results, or this year on an empty
@@ -102,8 +109,15 @@ func publicResults(ctx context.Context, q *dbsqlc.Queries, from, to string) ([]q
 			nights = append(nights, quiz.Night{Date: r.Date, Tiebreak: r.TiebreakTeamID.Int64})
 		}
 
+		var rounds []*int64
+		if r.Rounds.Valid {
+			if err := json.Unmarshal([]byte(r.Rounds.String), &rounds); err != nil {
+				return nil, fmt.Errorf("rounds of %s: %w", r.Date, err)
+			}
+		}
+
 		n := &nights[len(nights)-1]
-		n.Results = append(n.Results, quiz.Result{Date: r.Date, TeamID: r.TeamID, Team: r.TeamName, Half: r.Halfpoints, Big: r.BigTeam != 0})
+		n.Results = append(n.Results, quiz.Result{Date: r.Date, TeamID: r.TeamID, Team: r.TeamName, Tenths: r.Tenths, Big: r.BigTeam != 0, Rounds: rounds})
 	}
 
 	return nights, nil
@@ -139,13 +153,18 @@ func summaries(ctx context.Context, q *dbsqlc.Queries, season int, nights []quiz
 
 		sum := ui.NightSummary{Date: n.Date, Quizmaster: n.Quizmaster.String, Teams: len(night.Results)}
 
-		if id, won := quiz.Winner(night); won {
-			for _, r := range night.Results {
-				if r.TeamID == id {
-					sum.Winner, sum.WinnerHalf = r.Team, r.Half
-				}
+		winners := quiz.Winners(night)
+
+		var names []string
+
+		for _, r := range night.Results {
+			if slices.Contains(winners, r.TeamID) {
+				names, sum.WinnerTenths = append(names, r.Team), r.Tenths
 			}
 		}
+
+		slices.SortFunc(names, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+		sum.Winner = strings.Join(names, " & ")
 
 		out = append(out, sum)
 	}
@@ -256,16 +275,51 @@ func roundData(ctx context.Context, q *dbsqlc.Queries, date string) (ui.Round, e
 	if len(nights) == 1 {
 		night := nights[0]
 		places := quiz.Places(night.Results)
-		winner, won := quiz.Winner(night)
+		winners := quiz.Winners(night)
+
+		var caps []int64
+		if n.RoundCaps.Valid {
+			if err := json.Unmarshal([]byte(n.RoundCaps.String), &caps); err != nil {
+				return ui.Round{}, fmt.Errorf("round caps: %w", err)
+			}
+		}
+
+		width := 0
+		for _, r := range night.Results {
+			width = max(width, len(r.Rounds))
+		}
+
+		// No stored cap is 10 points, as in quiz.Caps.
+		for len(caps) < width {
+			caps = append(caps, 100)
+		}
+
+		rd.Caps = caps[:width]
 
 		for _, r := range night.Results {
-			rd.Results = append(rd.Results, ui.Placed{
-				Place: places[r.TeamID], Name: r.Team, Half: r.Half, Big: r.Big, Winner: won && r.TeamID == winner,
-			})
+			p := ui.Placed{
+				Place: places[r.TeamID], Name: r.Team, Tenths: r.Tenths, Big: r.Big, Winner: slices.Contains(winners, r.TeamID),
+				Rounds: r.Rounds, Perfect: map[int]bool{},
+			}
+
+			for i, v := range r.Rounds {
+				p.Perfect[i] = v != nil && *v >= caps[i]
+			}
+
+			rd.Results = append(rd.Results, p)
+		}
+
+		// The tie-break winner leads the teams it tied with.
+		first := func(p ui.Placed) int {
+			if p.Winner {
+				return 0
+			}
+
+			return 1
 		}
 
 		slices.SortFunc(rd.Results, func(a, b ui.Placed) int {
-			return cmp.Or(cmp.Compare(a.Place, b.Place), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
+			return cmp.Or(cmp.Compare(a.Place, b.Place), cmp.Compare(first(a), first(b)), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
 		})
 	}
 

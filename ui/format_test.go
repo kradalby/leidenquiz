@@ -7,8 +7,10 @@ import (
 )
 
 func TestPoints(t *testing.T) {
-	for half, want := range map[int64]string{0: "0", 1: "0.5", 136: "68", 143: "71.5", 5683: "2,841.5", 2_000_000: "1,000,000"} {
-		require.Equal(t, want, Points(half))
+	for tenths, want := range map[int64]string{
+		0: "0", 5: "0.5", 546: "54.6", 680: "68", 700: "70", 715: "71.5", 28415: "2,841.5", 10_000_000: "1,000,000",
+	} {
+		require.Equal(t, want, Points(tenths))
 	}
 }
 
@@ -18,7 +20,8 @@ func TestDates(t *testing.T) {
 	require.Equal(t, "Tue 24 Nov", ShortDate("2026-11-24"))
 	require.Equal(t, "nope", ShortDate("nope"))
 	require.Equal(t, "€3.50", Fee(350))
-	require.Equal(t, "34.0", Avg(68))
-	require.Equal(t, "68.3", Avg(136.5), "68.25 rounds up")
+	require.Equal(t, "34.0", Avg(340))
+	require.Equal(t, "68.3", Avg(682.5), "68.25 rounds up")
+	require.Equal(t, "54.7", Avg(546.66))
 	require.Equal(t, "Tue 24 Nov 2026", DayMonth("2026-11-24"))
 }

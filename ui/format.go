@@ -7,23 +7,23 @@ import (
 	"time"
 )
 
-// Points writes half points as points: 143 is "71.5", 5683 is "2,841.5".
-func Points(half int64) string {
-	whole := strconv.FormatInt(half/2, 10)
+// Points writes tenths as points: 715 is "71.5", 28415 is "2,841.5", 700 is "70".
+func Points(tenths int64) string {
+	whole := strconv.FormatInt(tenths/10, 10)
 	for i := len(whole) - 3; i > 0; i -= 3 {
 		whole = whole[:i] + "," + whole[i:]
 	}
 
-	if half%2 != 0 {
-		return whole + ".5"
+	if d := tenths % 10; d != 0 {
+		return whole + "." + strconv.FormatInt(d, 10)
 	}
 
 	return whole
 }
 
-// Avg writes an average of half points with one decimal, halves rounded up:
-// FormatFloat rounds them to even.
-func Avg(half float64) string { return strconv.FormatFloat(math.Round(half*5)/10, 'f', 1, 64) }
+// Avg writes an average of tenths as points with one decimal, halves rounded
+// up: FormatFloat rounds them to even.
+func Avg(tenths float64) string { return strconv.FormatFloat(math.Round(tenths)/10, 'f', 1, 64) }
 
 // Fee writes cents as euros: 350 is "€3.50".
 func Fee(cents int64) string { return "€" + price(cents) }

@@ -45,7 +45,7 @@ func MusicPage(site Site, rounds []MusicRound) (*elem.Element, error) {
 			older = append(older, musicDetails(r))
 		}
 
-		body = append(body, elem.Section(attrs.Props{attrs.Class: "flex flex-col gap-3"},
+		body = append(body, elem.Section(attrs.Props{attrs.Class: stackClass},
 			h2("Earlier quizzes"),
 			elem.Div(attrs.Props{attrs.Class: "border-t-2 border-ink"}, older...),
 		))
@@ -82,7 +82,7 @@ func musicCard(r MusicRound, withLink bool) elem.Node {
 	}
 
 	return elem.Section(attrs.Props{attrs.Class: "grid items-start gap-8 rounded-[20px] border-[1.5px] border-ink bg-white p-6 sm:p-8 md:grid-cols-2"},
-		elem.Div(attrs.Props{attrs.Class: "flex flex-col gap-3"}, side...),
+		elem.Div(attrs.Props{attrs.Class: stackClass}, side...),
 		trackList(r.Tracks),
 	)
 }
@@ -93,7 +93,7 @@ func trackList(tracks []Track) elem.Node {
 		items = append(items, elem.Li(attrs.Props{attrs.Class: "flex items-baseline gap-3.5 border-b border-line-soft py-2.5"},
 			elem.Span(attrs.Props{attrs.Class: "w-6 flex-none text-right text-muted tabular-nums"}, elem.Text(itoa(i+1))),
 			elem.Span(attrs.Props{attrs.Class: "flex min-w-0 flex-1 flex-wrap gap-x-2.5"},
-				elem.Span(attrs.Props{attrs.Class: "font-semibold"}, elem.Text(t.Title)),
+				elem.Span(attrs.Props{attrs.Class: boldClass}, elem.Text(t.Title)),
 				elem.Span(attrs.Props{attrs.Class: "text-muted"}, elem.Text(t.Artist)),
 			),
 		))
