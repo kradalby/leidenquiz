@@ -56,6 +56,3 @@ ORDER BY m.date DESC, m.pos;
 -- name: ListPictureMeta :many
 -- Picture rows without the image bytes.
 SELECT date, pos, sha, answer FROM pictures WHERE date = ? ORDER BY pos;
-
--- name: SeedSeasonNote :exec
-INSERT INTO seasons (year, note) VALUES (?, ?) ON CONFLICT (year) DO NOTHING;
