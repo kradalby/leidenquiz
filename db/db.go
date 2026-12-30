@@ -26,6 +26,7 @@ var schemaSQL string
 // litestream, which replicates the file, adds its own tables at runtime.
 var schema = &squibble.Schema{
 	Current:      schemaSQL,
+	Updates:      updates,
 	IgnoreTables: []string{"_litestream_seq", "_litestream_lock"},
 }
 
