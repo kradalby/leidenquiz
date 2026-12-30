@@ -86,7 +86,7 @@ let
         ./static/files
       ];
     };
-    vendorHash = "sha256-IABuAPKWJnYe7SqV3ypoj85G919YErtdN2136xp47qA=";
+    vendorHash = "sha256-38FdDJXtYtUHtMLUwf5SllTCdcYipgDev4YcGfzZf7E=";
     env.CGO_ENABLED = "0";
     subPackages = [ "cmd/leidenquiz" ];
     ldflags = [
